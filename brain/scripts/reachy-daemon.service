@@ -1,0 +1,24 @@
+# Pollen's Reachy Mini daemon with the PCA9685 servo backend, started at boot.
+# The servos stay limp until the brain (or you) switch the motors on.
+#   sudo cp scripts/reachy-daemon.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now reachy-daemon
+#   journalctl -u reachy-daemon -f        (live log)
+
+[Unit]
+Description=Reachy Mini daemon with the PCA9685 servo backend (port 8100, this board only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sunrise
+WorkingDirectory=/home/sunrise/reachy-mini-rdkx5
+ExecStart=/home/sunrise/reachy-mini-rdkx5/daemon/.venv/bin/python /home/sunrise/reachy-mini-rdkx5/daemon/run_daemon.py --headless --no-media --no-nfc --no-wake-up-on-start --fastapi-host 127.0.0.1 --fastapi-port 8100
+# Ctrl-C-style stop: the daemon puts the robot to sleep, then the servos go limp.
+KillSignal=SIGINT
+TimeoutStopSec=20
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

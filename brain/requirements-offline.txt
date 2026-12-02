@@ -1,0 +1,4 @@
+# Offline brain: voice detection, speech recognition and the Piper voice.
+# Pinned on purpose: sherpa-onnx 2.x no longer includes the espeak frontend that Piper voices
+# need, so with 2.x the robot would stay silent offline. 1.13.8 has ARM64 wheels for Python 3.10.
+sherpa-onnx==1.13.8

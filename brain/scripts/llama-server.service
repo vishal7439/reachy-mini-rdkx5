@@ -1,0 +1,17 @@
+# The offline language model (llama.cpp with Qwen2.5-3B), started at boot.
+#   sudo cp scripts/llama-server.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now llama-server
+
+[Unit]
+Description=llama.cpp server with Qwen2.5-3B for the Reachy offline brain (port 8080, this board only)
+After=network.target
+
+[Service]
+Type=simple
+User=sunrise
+ExecStart=/home/sunrise/llama.cpp/build/bin/llama-server -m /home/sunrise/reachy-mini-rdkx5/brain/models/Qwen2.5-3B-Instruct-Q4_0.gguf --host 127.0.0.1 --port 8080 -c 2048 -b 256 -ub 256 -t 8 -np 1
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

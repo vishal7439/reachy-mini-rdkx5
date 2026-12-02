@@ -1,0 +1,20 @@
+# The Reachy X5 brain (phone link on port 8765 with the phone token), started at boot.
+#   sudo cp scripts/reachy-brain.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now reachy-brain
+#   journalctl -u reachy-brain -f        (live log)
+
+[Unit]
+Description=Reachy X5 brain (Gemini Live online, local models offline)
+After=network-online.target reachy-daemon.service llama-server.service
+Wants=network-online.target reachy-daemon.service llama-server.service
+
+[Service]
+Type=simple
+User=sunrise
+WorkingDirectory=/home/sunrise/reachy-mini-rdkx5/brain
+ExecStart=/home/sunrise/reachy-mini-rdkx5/brain/venv/bin/python -m reachy_brain --config /home/sunrise/reachy-mini-rdkx5/brain/brain.env
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

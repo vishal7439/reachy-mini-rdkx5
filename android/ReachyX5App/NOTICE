@@ -1,0 +1,24 @@
+Reachy X5 Android app
+Copyright 2026 Vishal Kumar Bharti (Irisrobonium)
+
+This app adapts parts of Pollen Robotics' reachy_mini_conversation_app
+(https://github.com/pollen-robotics/reachy_mini_conversation_app), which is
+licensed under the Apache License, Version 2.0:
+
+  - the default personality prompt (RobotTools.SYSTEM_PROMPT),
+  - the tool names and descriptions (play_emotion, stop_emotion, dance,
+    stop_dance, move_head, head_tracking, go_to_sleep, idle_do_nothing,
+    volume_control),
+  - the emotion list, the emotion-to-recorded-move mapping and the curated
+    "random" pool,
+  - the head angles used by move_head.
+
+The prompt and tool code were rewritten in Kotlin and shortened for this app.
+The robot moves themselves are played by Pollen's Reachy Mini daemon from the
+dataset "pollen-robotics/reachy-mini-emotions-library" on Hugging Face.
+
+You may obtain a copy of the Apache License, Version 2.0 at
+http://www.apache.org/licenses/LICENSE-2.0
+
+Reachy Mini is a robot made by Pollen Robotics. This is an independent,
+non-commercial replica and is not made by or affiliated with Pollen Robotics.

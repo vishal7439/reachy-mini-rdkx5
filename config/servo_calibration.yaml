@@ -1,0 +1,23 @@
+# Servo calibration for the PCA9685 backend (daemon/pca9685_backend.py).
+# For each joint (angles in degrees):
+#   servo_deg = direction * (joint_deg - zero_deg), clamped to [min_deg, max_deg]
+#   pulse_us  = center_us + servo_deg * us_per_degree
+# zero_deg is the joint's angle in Pollen's neutral (awake) pose, so every servo sits at its
+# centre pulse in that pose: fit the horns while the servos hold centre. Tuned during assembly.
+
+bus: 5                  # I2C5: X5 pins 3 (SDA) and 5 (SCL)
+address: 0x40
+frequency_hz: 50
+us_per_degree: 11.11    # MG90S: about 1000 us for 90 degrees
+max_speed_deg_s: 180    # an MG90S can do about 600 deg/s; kept gentle
+
+servos:
+  body_rotation: {channel: 0, center_us: 1500, direction: 1, zero_deg: 0,      min_deg: -80, max_deg: 80}
+  stewart_1:     {channel: 1, center_us: 1500, direction: 1, zero_deg: 35.9,   min_deg: -85, max_deg: 85}
+  stewart_2:     {channel: 2, center_us: 1500, direction: 1, zero_deg: -35.9,  min_deg: -85, max_deg: 85}
+  stewart_3:     {channel: 3, center_us: 1500, direction: 1, zero_deg: 35.9,   min_deg: -85, max_deg: 85}
+  stewart_4:     {channel: 4, center_us: 1500, direction: 1, zero_deg: -35.9,  min_deg: -85, max_deg: 85}
+  stewart_5:     {channel: 5, center_us: 1500, direction: 1, zero_deg: 35.9,   min_deg: -85, max_deg: 85}
+  stewart_6:     {channel: 6, center_us: 1500, direction: 1, zero_deg: -35.9,  min_deg: -85, max_deg: 85}
+  right_antenna: {channel: 7, center_us: 1500, direction: 1, zero_deg: 0,      min_deg: -80, max_deg: 80}
+  left_antenna:  {channel: 8, center_us: 1500, direction: 1, zero_deg: 0,      min_deg: -80, max_deg: 80}

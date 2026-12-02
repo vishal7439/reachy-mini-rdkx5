@@ -1,0 +1,3 @@
+# Reachy X5 brain: always needed (Python 3.10 or newer)
+aiohttp>=3.9
+numpy>=1.24

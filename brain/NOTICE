@@ -1,0 +1,27 @@
+Reachy X5 brain
+Copyright 2026 Vishal Kumar Bharti (Irisrobonium)
+
+This software includes and adapts work from Pollen Robotics, licensed under the
+Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0):
+
+  - reachy_brain/speech_tapper.py is copied unchanged (apart from a header) from
+    https://github.com/pollen-robotics/reachy_mini
+    (src/reachy_mini/motion/speech_tapper.py).
+  - The personality prompt, the tool names and descriptions, the emotion list,
+    the emotion-to-recorded-move mapping, the curated "random" pool and the
+    move_head angles in reachy_brain/tools.py are adapted from
+    https://github.com/pollen-robotics/reachy_mini_conversation_app.
+  - The speech offsets message sent to the daemon follows the protocol of
+    Pollen's reachy_mini SDK.
+
+The robot moves are played by Pollen's Reachy Mini daemon from the dataset
+"pollen-robotics/reachy-mini-emotions-library" on Hugging Face.
+
+Libraries used at run time keep their own licenses: aiohttp (Apache-2.0),
+NumPy (BSD-3-Clause), sherpa-onnx (Apache-2.0) and llama.cpp (MIT).
+The downloaded models (Silero VAD, SenseVoice, the Piper voice and Qwen2.5)
+each come with their own license; see the LICENSE or MODEL_CARD file inside
+each model folder and the model's page.
+
+Reachy Mini is a robot made by Pollen Robotics. This is an independent,
+non-commercial replica and is not made by or affiliated with Pollen Robotics.
