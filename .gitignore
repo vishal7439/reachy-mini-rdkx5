@@ -1,0 +1,36 @@
+# Secrets: the phone token and the Gemini key live only on the board
+brain.env
+**/brain.env
+
+# Python environments and caches
+venv/
+**/venv/
+.venv/
+**/.venv/
+__pycache__/
+*.pyc
+
+# Downloaded models (about 2.7 GB), fetched by script, never committed
+models/downloads/
+brain/models/
+
+# Test recordings and replies made on the board
+*.wav
+
+# llama.cpp build tree, if cloned inside the repo by mistake
+llama.cpp/
+
+# Brain backups made by the update installer
+brain/backup/
+*.tar.gz
+
+# Android build output and local settings
+.gradle/
+**/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
