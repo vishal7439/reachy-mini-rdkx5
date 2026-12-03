@@ -1,0 +1,21 @@
+Reachy Mini on RDK X5
+Copyright 2026 Ansh Pal and Vishal Kumar Bharti (Irisrobonium)
+
+This project replicates the Reachy Mini robot by Pollen Robotics:
+https://github.com/pollen-robotics/reachy_mini
+
+Pollen Robotics' Reachy Mini software is licensed under the Apache License,
+Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Parts of it that
+are copied or adapted into this repository are marked in their file headers.
+The Reachy Mini name and design belong to Pollen Robotics; this is an
+independent, non-commercial replica made for learning and for the
+D-Robotics Robotics Dream Keeper Challenge 2026 Winter.
+
+Camera, codec, web view and AI examples come from D-Robotics'
+TogetheROS.Bot (TROS) packages, which keep their own licenses.
+
+The speech, language and wake word models are not included in this
+repository. Scripts download them from their publishers, and each keeps its
+own license: Silero VAD, SenseVoice (FunAudioLLM), the Piper voice
+en_US-lessac-medium, Qwen2.5 (Qwen team, Alibaba Cloud) and the sherpa-onnx
+keyword spotter (k2-fsa). sherpa-onnx is under the Apache License 2.0.
