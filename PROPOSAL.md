@@ -91,8 +91,8 @@ State on 23 December 2026. Numbers come from the assembled robot unless noted; t
 | Camera frame to head command | ≤ 150 ms (P50) | 51 ms (median) from frame to tracker, measured. The two 15 Hz loops behind it add about 70 ms on average, so about 120 ms in total (calculated, not measured). |
 | Tracking | Face within ±10° | The head follows a walking person (checked by eye on 11 December). The error was not logged. |
 | Gestures | ≥ 90 % correct | **Not built.** Person tracking and the conversation came first. |
-| Voice reply, online | ≤ 1.5 s (P50) | Works with Groq. The brain logs the time of every reply; the numbers are not collected yet. |
-| Voice reply, offline | ≤ 5 s (P50) | **Not met** in the tests of 2 December: 6 to 15 s to the first sound. The voice now starts at the first comma; not measured again. |
+| Voice reply, online | ≤ 1.5 s (P50) | **Not met yet:** 2.0 s (median of 12 replies on 23 December, from 1.5 to 3.2 s) |
+| Voice reply, offline | ≤ 5 s (P50) | **Not met:** 7.9 s (median of 4 replies on 23 December, from 5.7 to 10.0 s), after 6 to 15 s in the tests of 2 December |
 | Offline commands | Within 2 s | Clear commands ("look left", "dance") start their move without waiting for the language model. Not timed. |
 | Barge-in | ≤ 300 ms | The robot stops after about a quarter of a second of your speech (by design). Not timed. |
 | Online to offline | ≤ 15 s | **Met by design:** when Groq cannot be reached for 3 s, the local model writes that same reply. |

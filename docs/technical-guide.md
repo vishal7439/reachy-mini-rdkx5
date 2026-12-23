@@ -411,23 +411,25 @@ For every detection, the tracker uses the frame's own timestamp:
 
 ## 8. Performance
 
-Measured on the robot on 11 December 2026 with `ros2/benchmark.sh`. Full tables and the BPU-path proof: [benchmark.md](benchmark.md).
+Measured on the robot in December 2026. The vision numbers come from `ros2/benchmark.sh`, the reply times from the brain's log. Full tables and the BPU-path proof: [benchmark.md](benchmark.md).
 
-| Test | Result |
-|---|---|
-| YOLOv8n alone on the BPU (`hrt_model_exec`) | 7.1 ms, 140 FPS with 1 thread; 266 FPS with 2 threads |
-| Camera + YOLOv8n + head tracking | 30.5 FPS (the camera's rate); BPU inference 6–7 ms; frame to result 48 ms (median) |
-| The same, with a voice conversation | 30.4 FPS; CPU 36 % of 8 cores; BPU load 11 % |
+| Test | Result | Date |
+|---|---|---|
+| YOLOv8n alone on the BPU (`hrt_model_exec`) | 7.1 ms, 140 FPS with 1 thread; 266 FPS with 2 threads | 11 Dec |
+| Camera + YOLOv8n + head tracking | 30.5 FPS (the camera's rate); BPU inference 6–7 ms; frame to result 48 ms (median) | 11 Dec |
+| The same, with a voice conversation | 30.4 FPS; CPU 36 % of 8 cores; BPU load 11 % | 11 Dec |
+| Online reply (Groq), from your last word to the robot's first sound | 2.0 s median, 1.5–3.2 s (12 replies) | 23 Dec |
+| Offline reply (Qwen2.5-3B on the X5) | 7.9 s median, 5.7–10.0 s (4 replies) | 23 Dec |
 
 How these compare with the targets of Stage 2 is in [PROPOSAL.md](../PROPOSAL.md#results-against-these-targets).
 
-**Tests.** The brain, the ROS 2 nodes, the tracker's maths and the servo backend have automatic tests ([`tests/`](../tests/README.md)). They run on any PC, against stand-ins for the hardware. Brain 0.5 and the servo backend were also run together with Pollen's real daemon and a simulated servo board, through conversations, a daemon restart, a loose wire, an emergency stop and sleep.
+**Tests.** The brain, the ROS 2 nodes, the tracker's maths and the servo backend have automatic tests ([`tests/`](../tests/README.md)). They run on any PC, against stand-ins for the hardware. Brain 0.5 and the servo backend were also run together with Pollen's real daemon and a simulated servo board, through conversations, a daemon restart, a loose wire, an emergency stop and sleep. The same versions were then tested on the robot on 23 December: waking up, moving while talking, following a person, and the emergency stop.
 
 ## 9. Known issues
 
 1. **Groq's free limits.** In December 2026 the free plan allowed 10 requests a minute and 100 a day for `openai/gpt-oss-20b` ([Groq's list](https://console.groq.com/docs/rate-limits)). One spoken reply is one request. In `auto` mode the local model answers when the limit is reached; in `online` mode the robot says so.
 2. **Memory.** Linux sees 3.0 GiB. `llama-server` keeps about 1.8 GB loaded even when idle, so with everything running about 2.9 GiB is in use and the 4 GB swap file takes the rest (731 MB of swap in use, and no process killed for lack of memory, on 11 December). Offline replies can slow down when parts of the model are swapped out. For an online-only session, `systemctl stop llama-server` frees 1.8 GB.
-3. **Offline replies are slow.** The first sound came 6–15 s after the question in the tests of 2 December. The voice has started at the first comma since brain 0.3.1; the time has not been measured again.
+3. **Offline replies are slow.** The first sound comes 5.7–10 s after the question (4 replies on 23 December, median 7.9 s), against a goal of 5 s. About 6 s of that is the language model reading the question and writing its first words.
 4. **The software cannot see the e-stop button.** No GPIO sense line is wired, so the daemon does not know that the servos lost power. Follow [section 6.2](#62-releasing-the-hardware-e-stop-safely) when releasing the button.
 5. **No servo feedback.** MG90S servos do not report their position, so `/reachy/joint_states` shows the daemon's targets, not measured angles.
 6. **The tracker pauses during moves.** While the brain plays an emotion or a dance, the head stops following you until the move ends. This is on purpose, so tracking and moves never fight.

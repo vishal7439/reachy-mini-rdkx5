@@ -1,6 +1,6 @@
 # Benchmark: Reachy Mini replica on the RDK X5
 
-Measured on 11 December 2026 on the assembled robot: **D-Robotics RDK X5 V1.0** (4 GB), Ubuntu 22.04.5 LTS, RDK OS 3.5.0, TROS Humble. Every number below comes from one run of [`ros2/benchmark.sh`](../ros2/benchmark.sh), which prints this report and keeps the raw outputs (`perf_*.txt`, `model_info.txt`, `hrut_somstatus.txt`, `*.json`) in `ros2/bench/<date-time>/` on the board. The terminal output of the run is in [evidence/benchmark-2026-12-11.txt](evidence/benchmark-2026-12-11.txt).
+Measured on 11 December 2026 on the assembled robot: **D-Robotics RDK X5 V1.0** (4 GB), Ubuntu 22.04.5 LTS, RDK OS 3.5.0, TROS Humble. Every number below, except the [reply times](#reply-time-in-a-conversation), comes from one run of [`ros2/benchmark.sh`](../ros2/benchmark.sh), which prints this report and keeps the raw outputs (`perf_*.txt`, `model_info.txt`, `hrut_somstatus.txt`, `*.json`) in `ros2/bench/<date-time>/` on the board. The terminal output of the run is in [evidence/benchmark-2026-12-11.txt](evidence/benchmark-2026-12-11.txt).
 
 The robot ran voice brain 0.2 and ROS 2 layer 0.1 on that day. The model, the camera pipeline and the runtime have not changed since.
 
@@ -67,6 +67,18 @@ CPU is shown as % of one core (100 % = one full core), as `top` shows it.
 
 - **Part 2:** a person was detected in 18 % of frames; the tracker was `tracking` 13 % of the time; the voice brain was in a conversation 0 % of the time (brain states seen: idle).
 - **Part 3:** a person was detected in 43 % of frames; the tracker was `tracking` 8 % of the time; the voice brain was in a conversation 57 % of the time (brain states seen: idle, offline).
+
+## Reply time in a conversation
+
+Measured on 23 December 2026 from the brain's own log, during normal conversations. The total runs from your last word to the robot's first sound. It includes the 0.35 s pause that tells the robot that you have finished.
+
+| Who writes the reply | Replies | Total, s (median, range) | Speech to text, s | First words, s | Voice, s |
+|---|---|---|---|---|---|
+| Groq `openai/gpt-oss-20b`, online | 12 | **2.0** (1.5–3.2) | 0.35 | 0.66 | 0.61 |
+| The last 6 of these: brain 0.5, after head tracking was started | 6 | 2.2 (1.5–3.2) | 0.44 | 0.72 | 0.61 |
+| Qwen2.5-3B on the X5, offline | 4 | **7.9** (5.7–10.0) | 0.36 | 6.34 | 0.61 |
+
+The three steps are medians, so they do not add up exactly to the total. Every reply is listed in [evidence/reply-times-2026-12-23.txt](evidence/reply-times-2026-12-23.txt).
 
 ## BPU-path proof
 

@@ -105,7 +105,7 @@ With `ALIVE=on`, the robot moves all through a conversation:
 
 - **Models:** `GROQ_MODEL` is `openai/gpt-oss-20b` by default. `openai/gpt-oss-120b` answers better but a little slower. `qwen/qwen3.8-27b` with `GROQ_REASONING_EFFORT=none` skips the thinking step.
 - **Limits:** Groq's free plan counts requests per minute and per day for each model. One spoken reply is one request. Your account's limits are on the Limits page of the Groq console.
-- **Offline speed**, measured on this X5 with Qwen2.5-3B (Q4_0, 8 threads): 56 ms per token to read and 202 ms per token to write. The first sound came 6 to 15 s after the question in the tests of 2 December 2026.
+- **Offline speed**, measured on this X5 with Qwen2.5-3B (Q4_0, 8 threads): 56 ms per token to read and 202 ms per token to write. The first sound came 5.7 to 10 s after the question on 23 December 2026 (4 replies, median 7.9 s). Online replies with Groq took 1.5 to 3.2 s (12 replies, median 2.0 s).
 - **Offline answers** are simpler than Groq's.
 - **Memory:** the speech models take about 0.5 GB in the brain, and llama-server with Qwen2.5-3B about 1.8 GB more. Turn the desktop off and add the 4 GB swap file (see the [main README](../README.md)).
 

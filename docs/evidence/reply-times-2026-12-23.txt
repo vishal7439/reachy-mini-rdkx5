@@ -1,0 +1,25 @@
+Reply times on the robot, 23 December 2026 (board clock, UTC+8). Copied from the RDK Studio terminal:
+journalctl -u reachy-brain --since today --no-pager | grep "Reply timing" | tail -n 20
+
+Times are in seconds. The total runs from the moment you stop talking to the robot's first sound,
+and it includes the 0.35 s pause that tells the robot that you have finished. The times up to 20:17
+are from the versions before brain 0.5; from 20:56 on they are from brain 0.5, after head tracking
+with YOLOv8 was started.
+
+time      reply from   speech to text   first words   voice   total
+17:19:14  Groq                0.35           0.82      0.45    1.98
+17:19:25  Groq                0.25           0.49      0.49    1.59
+18:32:24  Groq                0.23           0.78      0.30    1.66
+18:37:19  local Qwen          0.30           8.86      0.53   10.03
+18:37:35  local Qwen          0.32           4.34      0.69    5.71
+18:37:52  local Qwen          0.67           5.20      0.43    6.64
+18:38:16  local Qwen          0.40           7.48      0.87    9.10
+20:17:00  Groq                0.26           0.62      0.90    2.13
+20:17:05  Groq                0.27           0.42      1.05    2.08
+20:17:14  Groq                0.35           0.53      0.76    1.98
+20:56:32  Groq                0.65           1.28      0.85    3.15
+20:57:19  Groq                0.43           0.75      0.53    2.07
+20:57:39  Groq                0.48           0.69      0.72    2.24
+20:57:46  Groq                0.41           0.56      0.54    1.87
+20:57:50  Groq                0.31           0.20      0.58    1.45
+21:00:10  Groq                0.45           0.82      0.65    2.28

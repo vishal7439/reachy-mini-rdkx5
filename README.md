@@ -100,11 +100,15 @@ flowchart LR
 
 The full picture, with every topic, port and message, is in the [technical guide](docs/technical-guide.md#2-architecture).
 
-| Measured on 11 December 2026 | Result |
-|---|---|
-| YOLOv8n alone on the BPU | 7.1 ms, 140 FPS |
-| Camera + YOLOv8n + head tracking | 30.5 FPS, 48 ms from frame to result |
-| The same, during a voice conversation | 30.4 FPS; CPU 36 %, BPU 11 % |
+| Measured on the robot | Result | Date |
+|---|---|---|
+| YOLOv8n alone on the BPU | 7.1 ms, 140 FPS | 11 Dec 2026 |
+| Camera + YOLOv8n + head tracking | 30.5 FPS, 48 ms from frame to result | 11 Dec 2026 |
+| The same, during a voice conversation | 30.4 FPS; CPU 36 %, BPU 11 % | 11 Dec 2026 |
+| Online reply, from your last word to its first sound | 2.0 s (median of 12 replies) | 23 Dec 2026 |
+| Offline reply, with the language model on the X5 | 7.9 s (median of 4 replies) | 23 Dec 2026 |
+
+All tables are in the [benchmark](docs/benchmark.md).
 
 ## Stage 1 evidence
 
