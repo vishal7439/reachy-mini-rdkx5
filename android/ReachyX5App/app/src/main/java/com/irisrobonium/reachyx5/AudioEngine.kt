@@ -26,7 +26,7 @@ import kotlin.math.min
  *
  *  - Mic: 16 kHz through VOICE_COMMUNICATION with the phone's echo canceller and noise suppressor,
  *    so the robot hears you even while it is talking, and you can interrupt it.
- *  - Speaker: 24 kHz (Gemini's output) on the loudspeaker. Flushed at once when Gemini says it was interrupted.
+ *  - Speaker: 24 kHz (the RDK X5's voice) on the loudspeaker. Flushed at once when the X5 says it was interrupted.
  *  - A small loudness detector: tells the robot when you start/stop talking, and times each reply.
  *  - Speech loudness every 50 ms, sent when the sound actually leaves the speaker (for head sway).
  */
@@ -122,7 +122,7 @@ class AudioEngine(context: Context, private val events: Events) {
         botSpeaking = false
     }
 
-    /** Queue Gemini's audio (24 kHz PCM16) for playback. */
+    /** Queue the robot's voice (24 kHz PCM16) for playback. */
     fun play(pcm24k: ByteArray) {
         if (running) playQueue.offer(pcm24k)
     }

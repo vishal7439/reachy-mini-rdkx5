@@ -5,8 +5,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
-    <!-- usesCleartextTraffic: the robot's daemon on the RDK X5 is plain http on your Wi-Fi.
-         allowBackup=false: your Gemini API key is never copied into cloud backups. -->
+    <!-- usesCleartextTraffic: the brain on the RDK X5 is plain http on your Wi-Fi.
+         allowBackup=false: your brain token is never copied into cloud backups. -->
     <application
         android:allowBackup="false"
         android:label="Reachy X5"

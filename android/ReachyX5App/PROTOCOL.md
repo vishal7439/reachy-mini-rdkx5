@@ -1,66 +1,49 @@
-# What the app sends to the robot
+# What the app sends to the robot (0.3)
 
-**With the RDK X5 brain (default):** the app connects to the brain's WebSocket (`ws://<X5 IP>:8765/phone`) and sends only microphone audio and a few events; the X5 makes all the daemon calls below itself. That protocol is in `reachy_x5_brain/PROTOCOL.md`. The UDP events in section 2 are still sent in both modes.
+The app talks only to the RDK X5 brain (default port 8765). The X5 makes every call to Pollen's daemon itself, so the app never talks to the daemon. The brain's full protocol is in [`brain/PROTOCOL.md`](../../brain/PROTOCOL.md).
 
-**In direct mode** the app talks to the robot itself, as described here.
+Since 0.3 there is no direct mode and no UDP events: the old Gemini mode, the daemon calls and the UDP head-sway events (port 8766) were removed. The X5 sways the head from its own voice.
 
-The app talks to the RDK X5 in two ways:
-
-1. **HTTP** to Pollen's Reachy Mini daemon (default port 8000), for moves. These are the daemon's own endpoints, so they work unchanged once the PCA9685 backend drives the servos.
-2. **UDP events** (default port 8766), for things that change many times a second: speech loudness and who is talking. They are fire-and-forget. Nothing breaks if nothing on the X5 listens yet.
-
-## 1. HTTP calls to the daemon
+## 1. Finding the robot (no token)
 
 | When | Request |
 |---|---|
-| Every 5 s (status line) | `GET /api/daemon/status` |
-| Start talking | `POST /api/move/play/wake_up` |
-| `play_emotion`, `dance`, Test robot | `POST /api/move/play/recorded-move-dataset/pollen-robotics/reachy-mini-emotions-library/{move}`. The answer `{"uuid": ...}` is kept so the move can be stopped. |
-| `stop_emotion`, `stop_dance` | `POST /api/move/stop` with `{"uuid": "<last move>"}` |
-| `move_head` | `POST /api/move/goto` with the body below |
-| `head_tracking` | `POST /api/media/tracking/enable` or `POST /api/media/tracking/disable` |
-| `go_to_sleep` | `POST /api/move/play/goto_sleep` |
+| The robot is not answering at its saved address (three checks in a row), at most every 20 s | `GET http://<each address>:8765/` on the phone's own local networks (a.b.c.1 to a.b.c.254), the saved address first, 48 at a time, 1.5 s limit each |
 
-`move_head` body (angles in radians, positions in metres; left = yaw +40°, right = yaw −40°, up = pitch −30°, down = pitch +30°, the same angles as Pollen's tool):
+The brain answers this page with plain text starting `Reachy X5 brain`. That page needs no token, so the brain token is never sent while searching. The first address that answers is saved as the robot's address.
 
-```json
-{
-  "head_pose": {"x": 0.0, "y": 0.0, "z": 0.0, "roll": 0.0, "pitch": 0.0, "yaw": 0.698},
-  "antennas": [0.0, 0.0],
-  "body_yaw": 0.0,
-  "duration": 1.0,
-  "interpolation": "minjerk"
-}
-```
+## 2. Watching the robot (token)
 
-`volume_control` changes the phone's call volume, because the phone is the speaker.
+| When | Request |
+|---|---|
+| Every 2 s while not connected, every 5 s while connected | `GET /status` with `Authorization: Bearer <brain token>` |
 
-## 2. UDP events
+When the brain answers, the app shows **connected** and, with **Start talking by itself** on, starts the conversation. During a conversation the X5 pushes its status over the WebSocket instead.
 
-Each datagram is one small JSON object, sent to `<robot IP>:8766`.
+## 3. The conversation
 
-| Event | When | Meaning |
-|---|---|---|
-| `{"t":"level","db":-23.4}` | Every 50 ms while the robot's voice plays | Loudness (dBFS) of the 50 ms of voice that is leaving the speaker right now. The app times it to the playback, not to when the audio arrived from Google. Speech is roughly −35 to −10. |
-| `{"t":"bot","speaking":true}` | The robot starts or stops talking | The `false` comes 250 ms after the last sound, so short pauses between words do not count as stopping. |
-| `{"t":"user","speaking":true}` | You start or stop talking | From the phone's own loudness detector, which is quicker than waiting for Gemini. |
+`ws://<X5 IP>:8765/phone` with the token. The phone sends microphone audio (16 kHz PCM16) and these events:
 
-### How the X5 side will use them
+| Event | Meaning |
+|---|---|
+| `{"t":"hello", ...}` | First message, with the greeting choice. |
+| `{"t":"user","speaking":true}` | You start or stop talking (the phone's own loudness detector). |
+| `{"t":"bot","speaking":true}` | The robot's voice starts or stops playing on the phone. |
+| `{"t":"test_robot"}` | **Test robot (nod)** during a conversation. |
 
-- `level` drives a small head sway while the robot talks, like Pollen's speech wobble. The daemon already has a hook for this: `backend.set_speech_offsets((x, y, z, roll, pitch, yaw))`.
-- `user speaking: true` can trigger a listening pose (for example antennas up, sway stopped).
-- `bot speaking: false` lets the head settle back.
+The X5 sends back the robot's voice (24 kHz PCM16) and events: `status`, `user_text`, `bot_text`, `interrupted`, `turn_complete`, `tool`, `volume`, `error`, `wake`, `set_mode`, `set_voice`, `moves`, `action`.
 
-### Quick test on the X5
+If the link drops, the app reconnects by itself (after 1 s, 2 s, then every 3 s) for as long as the robot is away. It stops only for a wrong token (HTTP 401) or when another phone has taken over (close code 4000).
 
-This only prints the events, to check that they arrive:
+## 4. Buttons (token)
 
-```python
-import json, socket
+| Button | Request |
+|---|---|
+| Auto / Online / Offline | `POST /mode?mode=auto` (or `online`, `offline`) |
+| Controls tab | `POST /action` with `{"name": "...", "args": {...}}` |
+| All moves list | `GET /moves` |
+| Voice row (opening the Controls tab) | `GET /voice` |
+| Voice buttons | `POST /voice?style=normal` (or `small`, `cute`, `gentle`, `playful`) |
+| Test robot (nod) without a conversation | `POST /test_robot` |
 
-sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-sock.bind(("0.0.0.0", 8766))
-while True:
-    data, addr = sock.recvfrom(2048)
-    print(addr[0], json.loads(data))
-```
+`/voice` needs brain 0.4. With an older brain the voice row still shows the five built-in names, and pressing one says the brain must be updated.

@@ -14,6 +14,9 @@ licensed under the Apache License, Version 2.0:
   - the head angles used by move_head.
 
 The prompt and tool code were rewritten in Kotlin and shortened for this app.
+Since version 0.3 the app no longer contains them: the brain on the RDK X5
+(reachy_x5_brain) holds the prompt, the tools and the moves, and carries its
+own notice for them. This notice is kept for the earlier versions.
 The robot moves themselves are played by Pollen's Reachy Mini daemon from the
 dataset "pollen-robotics/reachy-mini-emotions-library" on Hugging Face.
 

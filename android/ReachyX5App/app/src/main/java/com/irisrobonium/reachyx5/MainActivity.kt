@@ -76,8 +76,13 @@ class MainActivity : ComponentActivity() {
 
     private val vm: ConversationViewModel by viewModels()
 
+    /** Start was pressed before the microphone permission was given. */
+    private var startAfterPermission = false
+
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) vm.start() else vm.showError("The microphone permission is needed so the robot can hear you.")
+        vm.onMicPermission(granted)
+        if (granted && startAfterPermission) vm.start()
+        startAfterPermission = false
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -99,22 +104,40 @@ class MainActivity : ComponentActivity() {
                         onSetMode = vm::setBrainMode,
                         onAction = vm::action,
                         onLoadMoves = vm::loadMoves,
+                        onLoadVoices = vm::loadVoices,
+                        onSetVoice = vm::setVoiceStyle,
                     )
                 }
             }
         }
+        // 0.3: the app talks by itself when it finds the robot, so ask for the microphone up front.
+        if (savedInstanceState == null && !micGranted() && vm.ui.value.settings.autoTalk) {
+            askMic.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        vm.onForeground(micGranted())
     }
 
     override fun onStop() {
         super.onStop()
-        // Leaving the app ends the conversation: Android gives background apps a silent mic anyway.
-        if (!isChangingConfigurations) vm.stop()
+        // Leaving the app pauses the conversation: Android gives background apps a silent mic anyway.
+        // It starts again by itself when the app comes back (with "Start talking by itself" on).
+        if (!isChangingConfigurations) vm.onBackground()
     }
 
+    private fun micGranted() = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
+
     private fun startConversation() {
-        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        if (granted) vm.start() else askMic.launch(Manifest.permission.RECORD_AUDIO)
+        if (micGranted()) {
+            vm.start()
+        } else {
+            startAfterPermission = true
+            askMic.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
 }
 
@@ -142,17 +165,14 @@ private fun MainScreen(
     onSetMode: (String) -> Unit = {},
     onAction: (String, JSONObject) -> Unit = { _, _ -> },
     onLoadMoves: () -> Unit = {},
+    onLoadVoices: () -> Unit = {},
+    onSetVoice: (String) -> Unit = {},
 ) {
     var showSettings by remember { mutableStateOf(false) }
-    var tab by remember { mutableStateOf(0) } // 0 = Conversation, 1 = Controls (RDK X5 brain only)
+    var tab by remember { mutableStateOf(0) } // 0 = Conversation, 1 = Controls
     LaunchedEffect(Unit) {
-        // First run: nothing to talk with yet, so open Settings.
-        val needsSetup = if (ui.settings.useX5Brain) {
-            ui.settings.robotHost.isBlank()
-        } else {
-            ui.settings.apiKey.isBlank() && ui.settings.tokenUrl.isBlank()
-        }
-        if (needsSetup) showSettings = true
+        // First run: the app can find the robot by itself, but it needs the brain token.
+        if (ui.settings.robotHost.isBlank() && ui.settings.brainToken.isBlank()) showSettings = true
     }
 
     Column(
@@ -187,29 +207,24 @@ private fun MainScreen(
             OutlinedButton(onClick = onTestRobot, modifier = Modifier.weight(1f)) { Text("Test robot (nod)") }
         }
 
-        val x5 = ui.settings.useX5Brain
-        if (x5) {
-            ModeSwitch(current = ui.brainMode, onSelect = onSetMode)
-        }
+        ModeSwitch(current = ui.brainMode, onSelect = onSetMode)
 
         val message = ui.error ?: ui.notice
         if (message != null) {
             MessageCard(message = message, isError = ui.error != null, onDismiss = onDismissMessage)
         }
 
-        if (x5) {
-            TabRow(selectedTabIndex = tab) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Conversation") })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Controls") })
-            }
-        } else {
-            Text("Conversation", style = MaterialTheme.typography.titleMedium)
+        TabRow(selectedTabIndex = tab) {
+            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Conversation") })
+            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Controls") })
         }
-        if (x5 && tab == 1) {
+        if (tab == 1) {
             ControlsPanel(
                 ui = ui,
                 onAction = onAction,
                 onLoadMoves = onLoadMoves,
+                onLoadVoices = onLoadVoices,
+                onSetVoice = onSetVoice,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -220,10 +235,11 @@ private fun MainScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                hint = if (x5 && ui.wakeWord.isNotEmpty()) {
-                    "Press Start talking, then say \"${ui.wakeWord}\"."
-                } else {
-                    "Press Start talking and say hello."
+                hint = when {
+                    ui.wakeWord.isNotEmpty() -> "Press Start talking, then say \"${ui.wakeWord}\"."
+                    ui.settings.autoTalk && !ui.running ->
+                        "Turn the robot on: the app finds it and starts talking by itself."
+                    else -> "Press Start talking and say hello."
                 },
             )
         }
@@ -245,8 +261,19 @@ private fun MainScreen(
 private fun StatusCard(ui: UiState) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            StatusRow("Brain", ui.gemini)
+            StatusRow(
+                "Connection",
+                when {
+                    ui.connected -> "connected to ${ui.settings.robotHost}"
+                    ui.searching -> "searching this Wi-Fi for the robot…"
+                    else -> "waiting for the robot"
+                },
+            )
+            StatusRow("Brain", ui.brain)
             StatusRow("Robot", ui.robot)
+            ui.voiceStyle?.let { style ->
+                StatusRow("Voice", ui.voices.firstOrNull { it.style == style }?.label ?: style)
+            }
             StatusRow(
                 "Echo canceller",
                 when (ui.echoCanceller) {
@@ -259,7 +286,7 @@ private fun StatusCard(ui: UiState) {
                 "Reply time",
                 ui.lastReplyMs?.let { "last $it ms, average ${ui.avgReplyMs} ms" } ?: "measured after you speak",
             )
-            if (ui.settings.useX5Brain && ui.wakeWord.isNotEmpty()) {
+            if (ui.wakeWord.isNotEmpty()) {
                 StatusRow(
                     "Wake word",
                     when {
@@ -364,19 +391,13 @@ private fun LineBubble(line: Line) {
 
 @Composable
 private fun SettingsDialog(initial: AppSettings, onDismiss: () -> Unit, onSave: (AppSettings) -> Unit) {
-    var apiKey by remember { mutableStateOf(initial.apiKey) }
-    var tokenUrl by remember { mutableStateOf(initial.tokenUrl) }
-    var model by remember { mutableStateOf(initial.model) }
-    var voice by remember { mutableStateOf(initial.voice) }
     var robotHost by remember { mutableStateOf(initial.robotHost) }
-    var robotPort by remember { mutableStateOf(initial.robotPort.toString()) }
-    var bridgePort by remember { mutableStateOf(initial.bridgePort.toString()) }
-    var silenceMs by remember { mutableStateOf(initial.silenceMs.toString()) }
-    var mute by remember { mutableStateOf(initial.muteWhileSpeaking) }
-    var greet by remember { mutableStateOf(initial.greetOnStart) }
-    var useX5 by remember { mutableStateOf(initial.useX5Brain) }
     var brainPort by remember { mutableStateOf(initial.brainPort.toString()) }
     var brainToken by remember { mutableStateOf(initial.brainToken) }
+    var mute by remember { mutableStateOf(initial.muteWhileSpeaking) }
+    var greet by remember { mutableStateOf(initial.greetOnStart) }
+    var autoTalk by remember { mutableStateOf(initial.autoTalk) }
+    var autoFind by remember { mutableStateOf(initial.autoFind) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -386,128 +407,41 @@ private fun SettingsDialog(initial: AppSettings, onDismiss: () -> Unit, onSave: 
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                SwitchRow("Use the RDK X5 as the brain", useX5) { useX5 = it }
                 Text(
-                    if (useX5) {
-                        "The RDK X5 runs the brain (Gemini online, local models offline) and keeps the Gemini key. " +
-                            "This phone is its microphone and speaker."
-                    } else {
-                        "This phone talks to Gemini directly with your key, and sends robot moves to the RDK X5."
-                    },
+                    "The RDK X5 runs the brain (Groq online, local models offline) and moves the robot. " +
+                        "This phone is its microphone and speaker.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (useX5) {
-                    OutlinedTextField(
-                        value = robotHost,
-                        onValueChange = { robotHost = it.trim() },
-                        label = { Text("RDK X5 IP address") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        supportingText = { Text("Run hostname -I on the X5 to see it.") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = brainPort,
-                            onValueChange = { brainPort = it.filter(Char::isDigit) },
-                            label = { Text("Brain port") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = bridgePort,
-                            onValueChange = { bridgePort = it.filter(Char::isDigit) },
-                            label = { Text("Events port") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    OutlinedTextField(
-                        value = brainToken,
-                        onValueChange = { brainToken = it.trim() },
-                        label = { Text("Brain token") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        supportingText = { Text("The PHONE_TOKEN from brain.env on the X5.") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    OutlinedTextField(
-                        value = apiKey,
-                        onValueChange = { apiKey = it.trim() },
-                        label = { Text("Gemini API key") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        supportingText = { Text("Saved only inside this app on this phone.") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = tokenUrl,
-                        onValueChange = { tokenUrl = it.trim() },
-                        label = { Text("Token URL (optional)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        supportingText = { Text("Your RDK X5 can hand out short-lived tokens. When set, the key above is not used.") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = model,
-                        onValueChange = { model = it.trim() },
-                        label = { Text("Model") },
-                        singleLine = true,
-                        supportingText = { Text("Free tier: ${AppSettings.DEFAULT_MODEL}. Newer: gemini-3.8-live") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = voice,
-                        onValueChange = { voice = it.trim() },
-                        label = { Text("Voice") },
-                        singleLine = true,
-                        supportingText = { Text("For example Puck, Kore, Charon, Aoede, Fenrir, Leda, Orus or Zephyr.") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = robotHost,
-                        onValueChange = { robotHost = it.trim() },
-                        label = { Text("Robot IP (RDK X5)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        supportingText = { Text("Leave empty to talk without the robot.") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = robotPort,
-                            onValueChange = { robotPort = it.filter(Char::isDigit) },
-                            label = { Text("Daemon port") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = bridgePort,
-                            onValueChange = { bridgePort = it.filter(Char::isDigit) },
-                            label = { Text("Events port") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    OutlinedTextField(
-                        value = silenceMs,
-                        onValueChange = { silenceMs = it.filter(Char::isDigit) },
-                        label = { Text("Pause before the robot replies (ms)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        supportingText = { Text("Lower is faster but may cut you off. Try 300 to 800.") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                OutlinedTextField(
+                    value = robotHost,
+                    onValueChange = { robotHost = it.trim() },
+                    label = { Text("RDK X5 IP address") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    supportingText = { Text("Filled in by itself when the app finds the robot. hostname -I on the X5 shows it.") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = brainPort,
+                    onValueChange = { brainPort = it.filter(Char::isDigit) },
+                    label = { Text("Brain port") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = brainToken,
+                    onValueChange = { brainToken = it.trim() },
+                    label = { Text("Brain token") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    supportingText = { Text("The PHONE_TOKEN from brain.env on the X5.") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                SwitchRow("Start talking by itself when the robot is found", autoTalk) { autoTalk = it }
+                SwitchRow("Find the robot if its address changes", autoFind) { autoFind = it }
                 SwitchRow("Mute mic while the robot talks", mute) { mute = it }
                 SwitchRow("Robot says hello on Start", greet) { greet = it }
             }
@@ -517,19 +451,13 @@ private fun SettingsDialog(initial: AppSettings, onDismiss: () -> Unit, onSave: 
                 onClick = {
                     onSave(
                         AppSettings(
-                            apiKey = apiKey,
-                            tokenUrl = tokenUrl,
-                            model = model,
-                            voice = voice,
                             robotHost = robotHost,
-                            robotPort = robotPort.toIntOrNull()?.takeIf { it in 1..65535 } ?: 8000,
-                            bridgePort = bridgePort.toIntOrNull()?.takeIf { it in 1..65535 } ?: 8766,
-                            silenceMs = silenceMs.toIntOrNull()?.coerceIn(100, 3000) ?: 500,
+                            brainPort = brainPort.toIntOrNull()?.takeIf { it in 1..65535 } ?: AppSettings.DEFAULT_BRAIN_PORT,
+                            brainToken = brainToken,
                             muteWhileSpeaking = mute,
                             greetOnStart = greet,
-                            useX5Brain = useX5,
-                            brainPort = brainPort.toIntOrNull()?.takeIf { it in 1..65535 } ?: 8765,
-                            brainToken = brainToken,
+                            autoTalk = autoTalk,
+                            autoFind = autoFind,
                         )
                     )
                 },
@@ -585,10 +513,13 @@ private fun ControlsPanel(
     ui: UiState,
     onAction: (String, JSONObject) -> Unit,
     onLoadMoves: () -> Unit,
+    onLoadVoices: () -> Unit,
+    onSetVoice: (String) -> Unit,
     modifier: Modifier,
 ) {
     LaunchedEffect(Unit) {
         if (ui.moves.isEmpty()) onLoadMoves()
+        onLoadVoices()
     }
     val act = { name: String -> onAction(name, JSONObject()) }
     val head = { direction: String -> onAction("head", JSONObject().put("direction", direction)) }
@@ -616,6 +547,26 @@ private fun ControlsPanel(
         }
         if (ui.controlStatus.isNotEmpty()) {
             Text(ui.controlStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        SectionTitle("Voice")
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (voice in ui.voices) {
+                if (voice.style == ui.voiceStyle) {
+                    Button(
+                        onClick = { onSetVoice(voice.style) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    ) { Text(voice.label, maxLines = 1) }
+                } else {
+                    OutlinedButton(
+                        onClick = { onSetVoice(voice.style) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    ) { Text(voice.label, maxLines = 1) }
+                }
+            }
         }
 
         SectionTitle("Robot")

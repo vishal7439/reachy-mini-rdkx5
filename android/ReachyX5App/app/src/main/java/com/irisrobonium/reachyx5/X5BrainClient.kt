@@ -14,8 +14,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * Link to the brain service on the RDK X5 (reachy_x5_brain, see its PROTOCOL.md).
  *
  * In this mode the phone is only the robot's microphone and speaker: it streams 16 kHz mic audio to
- * the X5 and plays the 24 kHz voice the X5 sends back. Gemini (online) or the local models
- * (offline) run on the X5, and the Gemini key stays there.
+ * the X5 and plays the 24 kHz voice the X5 sends back. Groq (online) or the local models
+ * (offline) run on the X5, and the Groq key stays there.
  */
 class X5BrainClient(private val http: OkHttpClient, private val listener: Listener) {
 

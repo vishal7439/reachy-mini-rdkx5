@@ -1,132 +1,107 @@
-# Reachy X5: the Android voice app
+# Reachy X5: the Android voice app (0.3)
 
 This Android app is the voice of the Reachy Mini clone. It runs on the Oppo F27, which stands behind the robot.
 
-It works in two ways, chosen in Settings:
-
-- **RDK X5 brain (default, recommended):** the phone is only the robot's ears and mouth. It streams its echo-cancelled microphone to the RDK X5 over Wi-Fi, and the X5 runs the brain: Gemini Live when there is internet, small local models when there isn't. The Gemini key stays on the X5. You need the `reachy_x5_brain` service running on the X5 (see its README).
-- **Direct:** the phone talks to Gemini itself with your key, and sends the robot moves to the X5. This is how the first version worked, and it is still there: turn off **Use the RDK X5 as the brain**.
-
-The rest of this section describes the direct mode; in X5 mode the X5 does the same work.
+The phone is only the robot's ears and mouth. It streams its echo-cancelled microphone to the RDK X5 over Wi-Fi and plays the voice the X5 sends back. The X5 runs the whole brain: Groq when there is internet, the local models when there isn't, and it moves the servos. The Groq key stays on the X5 and never comes to the phone. You need the [voice brain](../../brain/README.md) running on the X5.
 
 - **Ears and voice:** the phone's microphone (with its echo canceller and noise suppressor) and its loudspeaker.
-- **Brain:** Gemini Live. The phone talks to Google directly, with no server in between, which is the fastest path.
-- **Body:** when Gemini decides to move (an emotion, a dance, looking left, following your face, going to sleep), the app sends the command to the RDK X5 at once. It uses the same REST API as Pollen's Reachy Mini daemon (port 8000).
-- **Head sway:** while the robot talks, the app sends speech loudness every 50 ms over UDP (port 8766). The X5 can then sway the head in time with the voice, like the real Reachy Mini. See `PROTOCOL.md`.
-- **On screen:** connection status, a live transcript, and the reply time (from your last word to the robot's first sound).
+- **Brain:** the RDK X5 (Groq online, local models offline).
+- **Body:** the X5 moves the robot itself while it talks, and when you press a button in the Controls tab.
+- **On screen:** connection status, a live transcript and the reply time (from your last word to the robot's first sound).
 
-The personality prompt, the tool names, the emotion list and the emotion-to-move mapping follow Pollen Robotics' own conversation app, so the clone reacts the way the real robot does (see `NOTICE`).
+## New in 0.3: connects by itself, voice picker, no Gemini
 
-## New in 0.2: brain mode, controls and "Hey Reachy"
+- **Connects by itself, like IrisArm.** Open the app and turn the robot on, in either order. The app keeps asking the robot at its saved address. As soon as the brain answers, the Connection line says **connected** and the conversation starts by itself. If the robot is restarted, or the Wi-Fi drops, the app keeps waiting and reconnects as soon as the robot is back.
+- **Finds the robot if its address changes.** If the robot does not answer at its saved address three times in a row, the app searches the phone's Wi-Fi (or the phone's own hotspot) for it and saves the new address. The search only asks each address for the brain's plain page, which needs no token, so the brain token is never sent to any other device.
+- **Voice picker.** The Controls tab has a **Voice** row: **Normal, Small robot, Cute robot, Gentle robot, Playful robot**. The X5 uses the new voice from the next sentence and remembers it after a reboot. The highlighted button is the voice the X5 reports. This needs brain 0.4.
+- **Gemini is gone from the phone.** The old direct mode (the phone talking to Gemini with its own key) has been removed. The old Gemini key, model and voice settings are deleted from the phone the first time 0.3 starts.
+- **Start and Stop still work.** **Stop talking** ends the conversation and the app will not start it again by itself until you press **Start talking**. Leaving the app pauses the conversation (Android gives background apps a silent microphone); coming back starts it again.
 
-These need the RDK X5 brain 0.2 and **Use the RDK X5 as the brain** turned on. Direct mode works as before.
+You can turn both automatic parts off in Settings.
+
+## From 0.2: brain mode, controls and "Hey Reachy"
 
 - **Brain: Auto / Online / Offline:** three buttons under Start. The RDK X5 switches at once, even in the middle of a conversation, and remembers the choice after a reboot. The highlighted button is the mode the X5 reports.
 - **Controls tab:** the buttons work any time, without starting a conversation.
   - **EMERGENCY STOP:** every servo goes limp at once. All moves are refused until you press **Wake up**.
+  - **Voice:** the five voice styles (new in 0.3).
   - **Robot:** Wake up, Sleep, Stop moves, Listen now, Nod, Dance and a random Emotion.
   - **Head:** up, down, left, right and centre. Left and right are the robot's own.
   - **Body:** turn left, centre, turn right.
   - **Antennas:** up, rest, wiggle.
   - **All moves:** every recorded move the robot has (about 80 from Pollen's emotions library). The list comes live from the X5.
-- **Wake word:** when the X5 has its wake word on, press **Start talking**, then say **"Hey Reachy"**. The robot beeps, raises its antennas and listens. After 20 s of quiet it waits for its name again. The status card shows "say "Hey Reachy"" or "listening". **Listen now** does the same without the phrase.
+- **Wake word:** when the X5 has its wake word on, say **"Hey Reachy"**. The robot beeps, raises its antennas and listens. After 20 s of quiet it waits for its name again. **Listen now** does the same without the phrase.
 
-The app's emergency stop needs the X5, the brain and the daemon to be running. Keep the hardware e-stop switch on the servo power as well.
+The app's emergency stop needs the X5, the brain and the daemon to be running. The hardware e-stop button on the servo power is the real safety stop. The software cannot see that button, so after using it: press **EMERGENCY STOP** in the app, release the button, then press **Wake up**.
 
 ## What you need
 
 - Android Studio (Ladybug 2024.2 or newer). It comes with the Java 17+ it needs.
 - The Oppo F27 and a USB cable.
-- A Gemini API key from Google AI Studio (https://aistudio.google.com/apikey). The default model, `gemini-3.1-flash-live-preview`, is on the free tier.
+- The RDK X5 with the brain service installed (0.4 for the voice picker), its IP address and the `PHONE_TOKEN` from its `brain.env`.
 
 ## Build and install
 
-1. Unzip `ReachyX5App.zip`. In Android Studio choose **File > Open** and pick the `ReachyX5App` folder.
+1. In Android Studio choose **File > Open** and pick the `android/ReachyX5App` folder of this repository.
 2. Wait for **Gradle sync** to finish. The first time, it downloads Gradle 8.11.1, the Android Gradle plugin 8.7.3, Kotlin 2.0.21, Jetpack Compose and OkHttp. If Studio asks to install Android SDK Platform 35, accept. If it offers to upgrade the Android Gradle plugin, you can accept or skip.
 3. On the phone, turn on developer mode: **Settings > About device > Version**, then tap **Build number** seven times. Then open **Developer options** (on ColorOS it is usually under **Settings > Additional settings**) and turn on **USB debugging**. If the install is blocked, also turn on **Install via USB** there.
 4. Plug the phone in, accept the "Allow USB debugging" prompt, pick the phone in the device list and press **Run**.
 
-The project could not be built where it was written, because that workspace cannot reach Google's Maven repository, so the first full build happens on your PC. Every file was reviewed by hand, and all the code except the screen was compiled against the Android SDK, with stand-ins for the libraries. If Studio shows an error, send it to me and I will fix it.
+0.3 installs over 0.2 and keeps the robot address and brain token you already saved.
 
-## First run with the RDK X5 brain
+The robot finder was compiled and tested on its own, and every other file was checked for syntax; the full build happens in Android Studio. If Studio shows an error, please open an issue with its text.
 
-1. Start the brain on the X5 (`brain/` in this repository, see its README) and note the X5's IP address and the `PHONE_TOKEN` from its `brain.env`.
-2. In the app, Settings opens by itself. Keep **Use the RDK X5 as the brain** on, enter the **RDK X5 IP address** and the **Brain token**, and press **Save**.
-3. Press **Start talking** and allow the microphone. The Brain line shows **RDK X5, online** (or **offline brain** without internet), and the robot says hello.
+## First run
 
-**Test robot (nod)** now asks the X5, which checks its daemon and plays the nod.
+1. Turn the RDK X5 on and wait for the brain to start (about 30 s after boot).
+2. Open the app and allow the microphone.
+3. If this phone has never connected before, Settings opens by itself. Enter the **Brain token** (the `PHONE_TOKEN` from brain.env). You can leave the IP address empty: the app finds the robot on the Wi-Fi by itself and fills it in. Press **Save**.
+4. Within a few seconds the Connection line says **connected to 192.168.x.x**, the robot says hello and you can talk.
 
-## First run in direct mode
-
-1. Turn off **Use the RDK X5 as the brain** in Settings. Paste your Gemini API key and press **Save**. Leave **Robot IP** empty to try the voice on its own first.
-2. Press **Start talking** and allow the microphone. The robot says hello.
-3. Talk normally. You can interrupt it while it speaks.
-
-Keep the app on screen while you talk. The screen stays on, and leaving the app ends the conversation (Android gives background apps a silent microphone).
-
-## Connecting the robot
-
-This section is for **direct mode** only. On this robot the daemon listens only on the board (port 8100), and the phone reaches the robot through the X5 brain. That is the RDK X5 brain mode above.
-
-1. Put the phone and the RDK X5 on the same Wi-Fi network (5 GHz if you can).
-2. On the X5, Pollen's daemon must listen on the network, not only on the board itself. Start it with `--fastapi-host 0.0.0.0` (by default it binds to 127.0.0.1 unless it runs as the wireless version). Before the PCA9685 servo backend exists, you can test with Pollen's mock-up backend: `reachy-mini-daemon --mockup-sim --fastapi-host 0.0.0.0`. The API has no password, so use it only on your own network.
-3. In the app's Settings, enter the X5's IP address (`hostname -I` on the X5 shows it). Keep daemon port 8000 and events port 8766.
-4. Press **Test robot (nod)**. The app checks `/api/daemon/status` and plays Pollen's `yes1` nod. The emotions and dances come from Pollen's Hugging Face dataset, so the X5 needs internet the first time each move is played.
-
-The Robot line on screen says **Online** when the daemon answers. If the robot is offline, Gemini is told that nothing moved, so it will not pretend to dance.
+From then on you only open the app and turn the robot on.
 
 ## Settings
 
 | Setting | Default | What it does |
 |---|---|---|
-| Use the RDK X5 as the brain | on | On: the X5 runs the brain and moves the robot. Off: direct mode. |
-| RDK X5 IP address | empty | The X5 on your Wi-Fi (same field as Robot IP). |
+| RDK X5 IP address | empty | Filled in by itself when the app finds the robot. `hostname -I` on the X5 shows it. |
 | Brain port | 8765 | The X5 brain's port (`LISTEN_PORT` in brain.env). |
 | Brain token | empty | Must match `PHONE_TOKEN` in the X5's brain.env. |
-| Gemini API key | empty | Direct mode only. Your key, saved only in this app's private storage on the phone. |
-| Token URL | empty | Optional. If set, the app gets a short-lived token from this URL (your X5) and does not use the key. |
-| Model | `gemini-3.1-flash-live-preview` | Free-tier Live model. `gemini-3.8-live` is Google's newer Live model. |
-| Voice | `Puck` | Gemini voice, for example Puck, Kore, Charon, Aoede, Fenrir, Leda, Orus or Zephyr. |
-| Robot IP | empty | The RDK X5. Leave empty for voice only. |
-| Daemon port | 8000 | Pollen's daemon REST API. |
-| Events port | 8766 | UDP events for head sway (see `PROTOCOL.md`). |
-| Pause before the robot replies | 500 ms | How long you must be quiet before Gemini answers. Lower is faster, but it may cut you off. |
+| Start talking by itself when the robot is found | on | Off: the app still connects and shows the status, but you press **Start talking** yourself. |
+| Find the robot if its address changes | on | Off: the app only uses the address you typed. |
 | Mute mic while the robot talks | off | Turn on if the robot hears its own voice and keeps interrupting itself. You can no longer interrupt it then. |
-| Robot says hello on Start | on | A short greeting when the session opens. |
+| Robot says hello on Start | on | A short greeting when a conversation starts. |
 
-## Keeping the key safe
+## Keeping the token safe
 
-- The key is not in the source code or the APK. It is typed into the app and kept in the app's private storage.
-- Cloud backup is off for this app (`allowBackup="false"`), so the key is not copied anywhere.
-- Do not share screenshots of the Settings screen, and do not paste the key into Discord or GitHub.
-- Later, the X5 can hold the key and hand the phone short-lived tokens (the **Token URL** setting). Then the phone never stores the real key at all.
-
-## Free tier notes
-
-- On the free tier, Google may use what you send to improve its products, so do not use it for private conversations. Rate limits apply, and AI Studio shows them for your key.
-- Gemini Live connections are time-limited. The app compresses older context and resumes the same conversation on a fresh connection by itself, so long talks keep going.
+- No key or token is in the source code or the APK. The brain token is typed into the app and kept in the app's private storage.
+- Cloud backup is off for this app (`allowBackup="false"`), so the token is not copied anywhere.
+- The Groq key never leaves the RDK X5.
+- Do not share screenshots of the Settings screen, and do not paste the token into Discord or GitHub.
+- The brain is plain HTTP on your own Wi-Fi. Use it only on your home network or the phone's own hotspot.
 
 ## Making replies faster
 
-- Lower **Pause before the robot replies** to 300 or 400 ms.
-- Keep the phone close to the router, on 5 GHz.
+- Keep the phone close to the router, on 5 GHz, or use the phone's own hotspot for the X5.
 - Watch the **Reply time** line: it measures from your last word to the first sound.
-- The prompt keeps answers to one or two sentences, like Pollen's.
+- The X5's log shows where the time goes (the "Reply timing" line).
 
 ## If something goes wrong
 
 | What you see | What to do |
 |---|---|
-| "Gemini ended the session: API key not valid" | Check the key in Settings. |
-| "... is not found ... or is not supported" | Check the model name. |
-| Robot: Not reachable | Same Wi-Fi? Right IP? Daemon running with `--fastapi-host 0.0.0.0`? |
+| Connection: waiting for the robot | Is the X5 on and on the same Wi-Fi? Is the brain running (`systemctl status reachy-brain`)? |
+| Connection: searching this Wi-Fi… for a long time | The phone and the X5 are on different networks, or a guest Wi-Fi blocks devices from seeing each other. Enter the IP in Settings. |
+| "The RDK X5 refused the brain token" | Copy `PHONE_TOKEN` from brain.env into **Brain token** again. The app will not retry until you save the token. |
+| "Another phone connected to the RDK X5 brain" | Only one phone can be the robot's voice. Close the app on the other phone, then press **Start talking**. |
+| "Voice styles need brain 0.4" | Install brain 0.4 on the X5. |
 | The robot keeps interrupting itself | Turn on **Mute mic while the robot talks**. |
 | Too quiet | Use the phone's volume keys while the app is open (they set the call volume the app uses). |
 | Echo canceller: not on this phone | Turn on **Mute mic while the robot talks**. |
 
 ## If Android Studio cannot open the project
 
-Create a new project with **Empty Activity** (Compose), package `com.irisrobonium.reachyx5`, minimum SDK 26. Copy the seven `.kt` files from `app/src/main/java/com/irisrobonium/reachyx5/` into it, and add these to the app's `build.gradle.kts` dependencies:
+Create a new project with **Empty Activity** (Compose), package `com.irisrobonium.reachyx5`, minimum SDK 26. Copy the six `.kt` files from `app/src/main/java/com/irisrobonium/reachyx5/` into it, and add these to the app's `build.gradle.kts` dependencies:
 
 ```kotlin
 implementation("com.squareup.okhttp3:okhttp:4.12.0")
@@ -140,19 +115,11 @@ Then copy the three `<uses-permission>` lines and the `allowBackup`, `usesCleart
 
 | File | What it does |
 |---|---|
-| `MainActivity.kt` | Screen, buttons, Settings dialog, microphone permission. |
-| `ConversationViewModel.kt` | Runs a conversation: mic to Gemini to speaker, tool calls to the robot, reconnects. |
-| `GeminiLiveClient.kt` | Gemini Live over a WebSocket (setup, audio, transcripts, tools, session resumption). Direct mode. |
+| `MainActivity.kt` | Screen, buttons, Settings dialog, voice picker, microphone permission. |
+| `ConversationViewModel.kt` | Watches for the robot, starts and runs the conversation, reconnects, the control and voice buttons. |
+| `RobotFinder.kt` | Finds the brain on the phone's Wi-Fi or hotspot when its address changes (new in 0.3). |
 | `X5BrainClient.kt` | The link to the RDK X5 brain: mic audio out, robot voice and events in. |
-| `AudioEngine.kt` | Echo-cancelled mic, loudspeaker playback, barge-in, loudness for head sway. |
-| `RobotTools.kt` | Personality prompt, the robot's tools, the emotion-to-move mapping. |
-| `RobotClient.kt` | HTTP calls to Pollen's daemon and UDP events to the X5. |
-| `AppSettings.kt` | Saved settings. |
+| `AudioEngine.kt` | Echo-cancelled mic, loudspeaker playback, barge-in. |
+| `AppSettings.kt` | Saved settings. Deletes the old Gemini settings. |
 
-## Next steps (on the RDK X5)
-
-1. ~~A PCA9685 backend for Pollen's daemon~~: done (`daemon/` in this repository). The real moves drive the MG90S servos.
-2. ~~An event bridge for head sway~~: done inside the X5 brain, which sways the head from the robot's own voice.
-3. The IMU in the head (on the bench now, on I2C bus 0) as the robot's IMU node.
-4. ~~A token server~~: in X5 mode the key never leaves the X5.
-5. A camera tool (the IMX219 on the X5), so you can ask "what do you see?".
+Removed in 0.3: `GeminiLiveClient.kt`, `RobotTools.kt` and `RobotClient.kt` (the old direct Gemini mode).

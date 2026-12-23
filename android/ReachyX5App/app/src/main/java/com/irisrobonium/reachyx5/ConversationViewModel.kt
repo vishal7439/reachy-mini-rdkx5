@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -26,11 +27,23 @@ import java.util.concurrent.TimeUnit
 /** One line of the on-screen conversation. who is "You", "Robot" or "Tool". */
 data class Line(val who: String, val text: String, val open: Boolean = false)
 
+/** A voice style of the RDK X5 brain (0.4): normal, small, cute, gentle or playful robot. */
+data class VoiceChoice(val style: String, val label: String)
+
+val DEFAULT_VOICES = listOf(
+    VoiceChoice("normal", "Normal"),
+    VoiceChoice("small", "Small robot"),
+    VoiceChoice("cute", "Cute robot"),
+    VoiceChoice("gentle", "Gentle robot"),
+    VoiceChoice("playful", "Playful robot"),
+)
+
 data class UiState(
     val settings: AppSettings = AppSettings(),
     val running: Boolean = false,
-    val gemini: String = "Not connected",
-    val robot: String = "Checking the robot…",
+    /** What the RDK X5 brain is doing, e.g. "Online: Groq openai/gpt-oss-20b". */
+    val brain: String = "Not connected",
+    val robot: String = "Looking for the robot…",
     val userSpeaking: Boolean = false,
     val botSpeaking: Boolean = false,
     /** null until the mic has been opened once. */
@@ -54,35 +67,40 @@ data class UiState(
     val movesLoading: Boolean = false,
     /** What the last control button did, shown in the Controls tab. */
     val controlStatus: String = "",
+    // Added in 0.3: automatic connection and voice styles.
+    /** The RDK X5 brain answers at settings.robotHost. */
+    val connected: Boolean = false,
+    /** The app is searching this Wi-Fi for the robot. */
+    val searching: Boolean = false,
+    /** The voice style the X5 uses (brain 0.4 or newer); null until it has told us. */
+    val voiceStyle: String? = null,
+    val voices: List<VoiceChoice> = DEFAULT_VOICES,
 )
 
 /**
- * Runs one conversation. Two ways, chosen in Settings:
- *  - RDK X5 brain (default): phone mic -> RDK X5 (Gemini online, local models offline) -> phone speaker.
- *    The X5 also moves the robot.
- *  - Direct: phone mic -> Gemini Live -> phone speaker, with Gemini's tool calls sent to the robot.
- * In both, speech events go to the robot for head sway and listening poses.
+ * Runs the conversation: phone mic -> RDK X5 brain (Groq online, local models offline) -> phone
+ * speaker. The X5 also moves the robot. Since 0.3 the app finds the robot, connects and starts
+ * talking by itself, and keeps reconnecting while the robot is off or restarting.
  */
 class ConversationViewModel(app: Application) : AndroidViewModel(app),
-    GeminiLiveClient.Listener, AudioEngine.Events, X5BrainClient.Listener {
+    AudioEngine.Events, X5BrainClient.Listener {
 
-    /** Short timeouts for the robot's REST API and the token URL. */
+    /** Short timeouts for the brain's small HTTP API. */
     private val http = OkHttpClient.Builder()
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
         .writeTimeout(6, TimeUnit.SECONDS)
         .build()
 
-    /** Same connection pool, no read timeout and a keep-alive ping, for the long Gemini WebSocket. */
+    /** Same connection pool, no read timeout and a keep-alive ping, for the long WebSocket. */
     private val wsHttp = http.newBuilder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
     private val audioManager = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val robot = RobotClient(http)
-    private val live = GeminiLiveClient(wsHttp, this)
     private val x5 = X5BrainClient(wsHttp, this)
+    private val finder = RobotFinder(http)
 
     private val _ui = MutableStateFlow(UiState(settings = AppSettings.load(app)))
     val ui: StateFlow<UiState> = _ui.asStateFlow()
@@ -95,36 +113,77 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app),
     private var readyAt = 0L
 
     // Touched from the network and audio threads.
-    @Volatile private var goAwayPending = false
     @Volatile private var modelTurnActive = false
     @Volatile private var userSpeakingNow = false
     @Volatile private var lastUserVoiceAt = 0L
-    /** True while a conversation runs through the RDK X5 brain. */
-    @Volatile private var useX5 = false
     private val replyTimes = ArrayList<Long>() // guarded by itself
 
+    // 0.3: automatic connection.
+    @Volatile private var foreground = false
+    @Volatile private var micGranted = false
+    /** Stop was pressed (or the token was refused): no automatic start until Start is pressed. */
+    @Volatile private var userStopped = false
+    @Volatile private var failures = 0
+    @Volatile private var lastSearchAt = 0L
+    private val watchLock = Mutex()
+
     init {
-        applyRobotSettings(_ui.value.settings)
+        // Like IrisArm: keep asking the robot at its saved address, and find it if it moved.
         viewModelScope.launch(Dispatchers.IO) {
             while (isActive) {
-                refreshRobotStatus()
-                delay(5_000)
+                try {
+                    watchRobot()
+                } catch (e: Exception) {
+                    // never let the watcher die
+                }
+                delay(if (_ui.value.connected) WATCH_CONNECTED_MS else WATCH_SEARCHING_MS)
             }
+        }
+    }
+
+    // ------------------------------------------------------------------ app on screen (0.3)
+
+    /** The app came to the screen. micGranted: the microphone permission is already given. */
+    fun onForeground(granted: Boolean) {
+        foreground = true
+        micGranted = granted
+        viewModelScope.launch(Dispatchers.IO) { watchRobot() }
+    }
+
+    /** The microphone permission was answered. */
+    fun onMicPermission(granted: Boolean) {
+        micGranted = granted
+        if (!granted) showError("The microphone permission is needed so the robot can hear you.")
+    }
+
+    /** The app left the screen: Android gives background apps a silent mic, so the talk ends. */
+    fun onBackground() {
+        foreground = false
+        if (_ui.value.running) {
+            stopInternal()
+            _ui.update { it.copy(brain = "Paused while the app is in the background") }
         }
     }
 
     // ------------------------------------------------------------------ buttons
 
     fun start() {
+        userStopped = false
+        startTalking(auto = false)
+    }
+
+    private fun startTalking(auto: Boolean) {
         if (_ui.value.running) return
         val s = _ui.value.settings
-        if (s.useX5Brain) {
-            if (s.robotHost.isBlank()) {
-                _ui.update { it.copy(error = "Open Settings and enter the RDK X5's IP address first.", notice = null) }
-                return
+        if (s.robotHost.isBlank()) {
+            if (!auto) {
+                _ui.update {
+                    it.copy(
+                        error = "The app has not found the robot yet. Turn the RDK X5 on, or enter its IP address in Settings.",
+                        notice = null,
+                    )
+                }
             }
-        } else if (s.apiKey.isBlank() && s.tokenUrl.isBlank()) {
-            _ui.update { it.copy(error = "Open Settings and paste your Gemini API key first.", notice = null) }
             return
         }
         val engine = AudioEngine(getApplication(), this)
@@ -133,68 +192,53 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app),
             engine.start()
         } catch (e: Exception) {
             _ui.update { it.copy(error = e.message ?: "The microphone or speaker could not be opened.", notice = null) }
+            if (auto) userStopped = true // do not keep trying a broken mic by itself
             return
         }
         audio = engine
         reconnectAttempts = 0
         readyAt = 0L
         greetPending = s.greetOnStart
-        goAwayPending = false
         modelTurnActive = false
         lastUserVoiceAt = 0L
-        live.resumeHandle = null
-        useX5 = s.useX5Brain
         _ui.update {
             it.copy(
                 running = true,
-                gemini = if (s.useX5Brain) "Connecting to the RDK X5…" else "Connecting…",
+                brain = "Connecting to the RDK X5…",
                 echoCanceller = engine.echoCancellerActive,
                 lines = emptyList(),
-                notice = null,
+                notice = if (auto) "The robot is on: talking started by itself. Press Stop to end it." else null,
                 error = null,
             )
         }
-        if (s.useX5Brain) {
-            connectX5() // the X5 wakes the robot itself
-        } else {
-            robot.wakeUp()
-            viewModelScope.launch(Dispatchers.IO) { refreshRobotStatus() }
-            connectLive()
-        }
+        connectX5() // the X5 wakes the robot itself
     }
 
     fun stop() {
+        userStopped = true
         if (!_ui.value.running) return
         stopInternal()
-        _ui.update { it.copy(gemini = "Not connected") }
+        _ui.update { it.copy(brain = "Not connected") }
     }
 
-    /** Checks the daemon, then plays Pollen's "yes1" nod. */
+    /** Checks the daemon through the X5, then plays Pollen's "yes1" nod. */
     fun testRobot() {
-        val s = _ui.value.settings
-        if (s.robotHost.isBlank()) {
-            _ui.update { it.copy(error = "Open Settings and enter the robot's IP address first.", notice = null) }
+        val s = controlSettings() ?: return
+        if (x5.isOpen) {
+            _ui.update { it.copy(notice = "Asking the RDK X5…", error = null) }
+            x5.sendEvent(JSONObject().put("t", "test_robot"))
             return
         }
-        if (s.useX5Brain) {
-            testRobotThroughX5(s)
-            return
-        }
-        _ui.update { it.copy(notice = "Checking the robot…", error = null) }
+        _ui.update { it.copy(notice = "Checking the RDK X5…", error = null) }
         viewModelScope.launch {
-            val online = withContext(Dispatchers.IO) { robot.isOnline() }
-            robot.reachable = online
-            if (online) {
-                robot.playRecordedMove(RobotTools.EMOTIONS_DATASET, "yes1")
-                _ui.update { it.copy(notice = "The robot answered. It should nod now.", robot = robotStatusText(s, true)) }
-            } else {
-                _ui.update {
-                    it.copy(
-                        notice = null,
-                        robot = robotStatusText(s, false),
-                        error = "No answer from http://${s.robotHost}:${s.robotPort}/api/daemon/status. " +
-                            "Check that the daemon is running on the RDK X5 and the phone is on the same Wi-Fi.",
-                    )
+            val result = withContext(Dispatchers.IO) { brainRequest(s, "/test_robot", post = true) }
+            _ui.update {
+                when {
+                    result == null -> it.copy(notice = null, error = noAnswer(s))
+                    !result.has("ok") -> it.copy(notice = null, error = result.optString("error", "Unexpected answer"))
+                    result.optBoolean("ok") -> it.copy(notice = "The robot answered. It should nod now.", error = null)
+                    result.optString("error").isNotEmpty() -> it.copy(notice = null, error = result.optString("error"))
+                    else -> it.copy(notice = null, error = "The RDK X5 brain is running, but the robot daemon is not.")
                 }
             }
         }
@@ -239,7 +283,7 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app),
                     result == null && estop -> it.copy(
                         controlStatus = "",
                         notice = null,
-                        error = "EMERGENCY STOP NOT CONFIRMED: no answer from the RDK X5. Unplug the servo power now!",
+                        error = "EMERGENCY STOP NOT CONFIRMED: no answer from the RDK X5. Press the e-stop button or unplug the servo power now!",
                     )
                     result == null -> it.copy(controlStatus = "", notice = null, error = noAnswer(s))
                     result.optBoolean("ok") -> it.copy(
@@ -263,7 +307,7 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app),
     /** Asks the X5 for every recorded move it can play, for the Controls tab. */
     fun loadMoves() {
         val s = _ui.value.settings
-        if (!s.useX5Brain || s.robotHost.isBlank() || _ui.value.movesLoading) return
+        if (s.robotHost.isBlank() || _ui.value.movesLoading) return
         _ui.update { it.copy(movesLoading = true) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { brainRequest(s, "/moves") }
@@ -287,16 +331,59 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app),
         }
     }
 
+    // ------------------------------------------------------------------ 0.3: voice styles (brain 0.4)
+
+    /** Asks the X5 which voice styles it has and which one it uses. */
+    fun loadVoices() {
+        val s = _ui.value.settings
+        if (s.robotHost.isBlank()) return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { brainRequest(s, "/voice") } ?: return@launch
+            val array = result.optJSONArray("voices") ?: return@launch
+            val voices = List(array.length()) { i -> array.optJSONObject(i) }
+                .filterNotNull()
+                .map { VoiceChoice(it.optString("style"), it.optString("label")) }
+                .filter { it.style.isNotBlank() }
+            _ui.update {
+                it.copy(
+                    voices = voices.ifEmpty { DEFAULT_VOICES },
+                    voiceStyle = result.optString("voice_style").ifEmpty { it.voiceStyle },
+                )
+            }
+        }
+    }
+
+    /** Normal, small, cute, gentle or playful robot: the X5 uses it from the next reply and saves it. */
+    fun setVoiceStyle(style: String) {
+        val s = controlSettings() ?: return
+        _ui.update { it.copy(controlStatus = "Changing the voice…") }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { brainRequest(s, "/voice?style=$style", post = true) }
+            _ui.update {
+                when {
+                    result == null -> it.copy(controlStatus = "", notice = null, error = noAnswer(s))
+                    result.optBoolean("ok") -> it.copy(
+                        voiceStyle = result.optString("voice_style", style),
+                        controlStatus = "Voice: ${result.optString("label", style)}" +
+                            if (result.optBoolean("saved")) " (saved on the RDK X5)" else "",
+                    )
+                    else -> it.copy(
+                        controlStatus = "",
+                        notice = null,
+                        error = result.optString("error").ifEmpty { OLD_BRAIN_VOICES },
+                    )
+                }
+            }
+        }
+    }
+
     /** The settings, if the control buttons can be used with them; otherwise shows why not. */
     private fun controlSettings(): AppSettings? {
         val s = _ui.value.settings
-        val problem = when {
-            !s.useX5Brain -> "The control buttons need the RDK X5 brain. Turn on \"Use the RDK X5 as the brain\" in Settings."
-            s.robotHost.isBlank() -> "Open Settings and enter the RDK X5's IP address first."
-            else -> null
-        }
-        if (problem != null) {
-            _ui.update { it.copy(error = problem, notice = null) }
+        if (s.robotHost.isBlank()) {
+            _ui.update {
+                it.copy(error = "The app has not found the robot yet. Turn the RDK X5 on, or enter its IP address in Settings.", notice = null)
+            }
             return null
         }
         return s
@@ -304,16 +391,16 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app),
 
     private fun noAnswer(s: AppSettings) =
         "No answer from the RDK X5 brain at ${s.robotHost}:${s.brainPort}. " +
-            "Check that reachy-brain is running and the phone is on the same Wi-Fi."
+            "Check that the robot is on and the phone is on the same Wi-Fi."
 
     private fun modeName(mode: String) = when (mode) {
-        "auto" -> "Auto (online when possible)"
-        "online" -> "Online (Gemini)"
+        "auto" -> "Auto (Groq when possible)"
+        "online" -> "Online (Groq)"
         "offline" -> "Offline (on the RDK X5)"
         else -> mode
     }
 
-    /** Copies the 0.2 fields of a brain status (pushed or from GET /status) into the screen state. */
+    /** Copies the brain status fields (pushed or from GET /status) into the screen state. */
     private fun withBrainStatus(state: UiState, status: JSONObject?): UiState {
         if (status == null || !status.has("brain")) return state
         return state.copy(
@@ -321,6 +408,7 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app),
             estop = status.optBoolean("estop", false),
             wakeWord = status.optString("wake_word", ""),
             awake = status.optBoolean("awake", true),
+            voiceStyle = if (status.has("voice_style")) status.optString("voice_style") else state.voiceStyle,
         )
     }
 
@@ -329,24 +417,27 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app),
         val before = _ui.value.settings
         newSettings.save(app)
         val saved = AppSettings.load(app)
-        applyRobotSettings(saved)
         audio?.muteMicWhileBotSpeaks = saved.muteWhileSpeaking
-        val geminiChanged = saved.apiKey != before.apiKey || saved.tokenUrl != before.tokenUrl ||
-            saved.model != before.model || saved.voice != before.voice || saved.silenceMs != before.silenceMs ||
-            saved.useX5Brain != before.useX5Brain || saved.brainPort != before.brainPort ||
-            saved.brainToken != before.brainToken || (saved.useX5Brain && saved.robotHost != before.robotHost)
+        val linkChanged = saved.brainPort != before.brainPort || saved.brainToken != before.brainToken ||
+            saved.robotHost != before.robotHost
+        if (linkChanged) {
+            failures = 0
+            lastSearchAt = 0L
+            userStopped = false // new address or token: allowed to connect by itself again
+        }
         _ui.update {
             it.copy(
                 settings = saved,
+                connected = if (linkChanged) false else it.connected,
                 error = null,
-                notice = if (it.running && geminiChanged) {
+                notice = if (it.running && linkChanged) {
                     "Saved. Press Stop, then Start, to use the new settings."
                 } else {
                     "Settings saved."
                 },
             )
         }
-        viewModelScope.launch(Dispatchers.IO) { refreshRobotStatus() }
+        viewModelScope.launch(Dispatchers.IO) { watchRobot() }
     }
 
     fun showError(message: String) {
@@ -359,198 +450,90 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app),
 
     override fun onCleared() {
         stopInternal()
-        robot.close()
         http.dispatcher.executorService.shutdown()
         http.connectionPool.evictAll()
         super.onCleared()
     }
 
-    // ------------------------------------------------------------------ Gemini session
+    // ------------------------------------------------------------------ 0.3: finding and watching the robot
 
-    private fun connectLive(delayMs: Long = 0L) {
-        connectJob?.cancel()
-        connectJob = viewModelScope.launch {
-            if (delayMs > 0) delay(delayMs)
-            if (!_ui.value.running) return@launch
-            val s = _ui.value.settings
-            var token: String? = null
-            if (s.tokenUrl.isNotBlank()) {
-                token = fetchToken(s.tokenUrl)
-                if (token == null) {
-                    handleClosed("No token from ${s.tokenUrl}", canRetry = true)
-                    return@launch
-                }
-            }
-            if (!_ui.value.running) return@launch
-            live.connect(
-                GeminiLiveClient.Config(
-                    model = s.model,
-                    voice = s.voice,
-                    systemPrompt = RobotTools.SYSTEM_PROMPT,
-                    tools = RobotTools.declarations(),
-                    silenceMs = s.silenceMs,
-                    apiKey = s.apiKey,
-                    ephemeralToken = token,
-                )
-            )
+    /** Background thread. Called every 2 s while not connected, every 5 s while connected. */
+    private suspend fun watchRobot() {
+        if (!watchLock.tryLock()) return // a check or a search is already running
+        try {
+            watchOnce()
+        } finally {
+            watchLock.unlock()
         }
     }
 
-    /** Your own server (for example on the RDK X5) answers {"token": "auth_tokens/..."} or the bare token. */
-    private suspend fun fetchToken(url: String): String? = withContext(Dispatchers.IO) {
-        try {
-            http.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
-                if (!response.isSuccessful) return@use null
-                val body = response.body?.string().orEmpty().trim()
-                val token = if (body.startsWith("{")) {
-                    val json = JSONObject(body)
-                    json.optString("token").ifEmpty { json.optString("name") }
-                } else {
-                    body
-                }
-                token.ifEmpty { null }
+    private suspend fun watchOnce() {
+        val s = _ui.value.settings
+        if (_ui.value.running && x5.isOpen) {
+            failures = 0 // the X5 pushes its status over the live link
+            if (!_ui.value.connected) _ui.update { it.copy(connected = true) }
+            return
+        }
+        val status = if (s.robotHost.isBlank()) null else brainRequest(s, "/status")
+        if (status != null && status.has("brain")) {
+            failures = 0
+            val robotText = if (status.optBoolean("robot")) {
+                "Online (through the RDK X5)"
+            } else {
+                "RDK X5 brain is up; the robot daemon is not running"
             }
+            _ui.update {
+                withBrainStatus(
+                    it.copy(
+                        connected = true,
+                        searching = false,
+                        robot = robotText,
+                        brain = if (it.running) it.brain else brainStatusText(status),
+                    ),
+                    status,
+                )
+            }
+            withContext(Dispatchers.Main) {
+                if (autoStartAllowed()) startTalking(auto = true)
+            }
+            return
+        }
+        failures++
+        val tokenRefused = status != null && status.optString("error").contains("token")
+        val text = when {
+            s.robotHost.isBlank() && s.autoFind -> "Looking for the robot on this Wi-Fi…"
+            s.robotHost.isBlank() -> "No RDK X5 IP set"
+            tokenRefused -> status!!.optString("error")
+            else -> "Not reachable at ${s.robotHost}:${s.brainPort}"
+        }
+        _ui.update { it.copy(connected = false, robot = text) }
+        if (tokenRefused || !s.autoFind) return
+        val due = SystemClock.elapsedRealtime() - lastSearchAt > SEARCH_EVERY_MS
+        if ((s.robotHost.isBlank() || failures >= FAILURES_BEFORE_SEARCH) && due) search(s)
+    }
+
+    private fun autoStartAllowed(): Boolean {
+        val state = _ui.value
+        return state.settings.autoTalk && !state.running && !userStopped && foreground && micGranted &&
+            state.settings.robotHost.isNotBlank()
+    }
+
+    /** Looks for the brain on the phone's local networks and saves its new address. */
+    private suspend fun search(s: AppSettings) {
+        lastSearchAt = SystemClock.elapsedRealtime()
+        _ui.update { it.copy(searching = true) }
+        val host = try {
+            finder.find(s.brainPort, s.robotHost.ifBlank { null })
         } catch (e: Exception) {
             null
         }
-    }
-
-    /** Main thread. */
-    private fun handleClosed(reason: String, canRetry: Boolean) {
-        if (!_ui.value.running) return
-        modelTurnActive = false
-        var retry = canRetry
-        if (!retry && live.resumeHandle != null) {
-            // The old conversation could not be resumed: start a fresh one instead.
-            live.resumeHandle = null
-            retry = true
-        }
-        if (readyAt > 0L && SystemClock.elapsedRealtime() - readyAt > 30_000) reconnectAttempts = 0
-        readyAt = 0L
-        if (!retry || reconnectAttempts >= MAX_RECONNECTS) {
-            stopInternal()
-            _ui.update { it.copy(gemini = "Not connected", error = "Gemini ended the session: $reason") }
-            return
-        }
-        reconnectAttempts++
-        _ui.update { it.copy(gemini = "Reconnecting ($reconnectAttempts of $MAX_RECONNECTS)…") }
-        connectLive(if (reconnectAttempts == 1) 200L else 1_000L * reconnectAttempts)
-    }
-
-    /** Main thread. Gemini asked us to move to a fresh connection; the conversation carries on. */
-    private fun refreshSession() {
-        if (!_ui.value.running || !goAwayPending) return
-        goAwayPending = false
-        _ui.update { it.copy(gemini = "Refreshing the connection…") }
-        connectLive()
-    }
-
-    private fun stopInternal() {
-        connectJob?.cancel()
-        connectJob = null
-        live.close()
-        live.resumeHandle = null
-        x5.close()
-        useX5 = false
-        audio?.stop()
-        audio = null
-        goAwayPending = false
-        modelTurnActive = false
-        userSpeakingNow = false
-        _ui.update { it.copy(running = false, userSpeaking = false, botSpeaking = false) }
-        robot.sendEvent(JSONObject().put("t", "bot").put("speaking", false))
-        robot.sendEvent(JSONObject().put("t", "user").put("speaking", false))
-    }
-
-    // GeminiLiveClient.Listener: called on the WebSocket thread.
-
-    override fun onLiveReady() {
-        viewModelScope.launch {
-            if (!_ui.value.running) return@launch
-            readyAt = SystemClock.elapsedRealtime()
-            _ui.update { it.copy(gemini = "Connected: ${it.settings.model}") }
-            if (greetPending) {
-                greetPending = false
-                live.sendText(GREETING)
-            }
-        }
-    }
-
-    override fun onLiveAudio(pcm24k: ByteArray) {
-        if (!modelTurnActive) {
-            modelTurnActive = true
-            val heardAt = lastUserVoiceAt
-            lastUserVoiceAt = 0L
-            if (heardAt > 0L) {
-                val ms = SystemClock.elapsedRealtime() - heardAt
-                if (ms in 1..15_000) recordReplyTime(ms)
-            }
-        }
-        audio?.play(pcm24k)
-    }
-
-    override fun onLiveInterrupted() {
-        modelTurnActive = false
-        audio?.interrupt()
-        closeOpenLines()
-    }
-
-    override fun onLiveTurnComplete() {
-        modelTurnActive = false
-        closeOpenLines()
-        if (goAwayPending) viewModelScope.launch { refreshSession() }
-    }
-
-    override fun onLiveInputText(text: String) = appendText("You", text)
-
-    override fun onLiveOutputText(text: String) = appendText("Robot", text)
-
-    override fun onLiveToolCall(id: String, name: String, args: JSONObject) {
-        // Answer at once: this Live model waits for every tool answer before it carries on.
-        val result = try {
-            RobotTools.execute(name, args, robot, audioManager)
-        } catch (e: Exception) {
-            JSONObject().put("error", e.message ?: e.javaClass.simpleName)
-        }
-        live.sendToolResponse(id, name, result)
-        if (name != "idle_do_nothing") addLine("Tool", "$name $args")
-    }
-
-    override fun onLiveGoAway() {
-        goAwayPending = true
-        if (!modelTurnActive && !userSpeakingNow) viewModelScope.launch { refreshSession() }
-    }
-
-    override fun onLiveClosed(reason: String, canRetry: Boolean) {
-        viewModelScope.launch { handleClosed(reason, canRetry) }
-    }
-
-    // AudioEngine.Events: called on the audio threads.
-
-    override fun onMicFrame(pcm16k: ByteArray, length: Int) {
-        if (useX5) x5.sendAudio(pcm16k, length) else live.sendAudio(pcm16k, length)
-    }
-
-    override fun onUserSpeech(speaking: Boolean, lastVoiceAtMs: Long) {
-        userSpeakingNow = speaking
-        if (!speaking && !modelTurnActive) lastUserVoiceAt = lastVoiceAtMs
-        _ui.update { it.copy(userSpeaking = speaking) }
-        robot.sendEvent(JSONObject().put("t", "user").put("speaking", speaking))
-        if (useX5) x5.sendEvent(JSONObject().put("t", "user").put("speaking", speaking))
-    }
-
-    override fun onBotLevel(db: Float) {
-        robot.sendEvent(JSONObject().put("t", "level").put("db", Math.round(db * 10f) / 10.0))
-    }
-
-    override fun onBotSpeaking(speaking: Boolean) {
-        _ui.update { it.copy(botSpeaking = speaking) }
-        robot.sendEvent(JSONObject().put("t", "bot").put("speaking", speaking))
-        if (useX5) x5.sendEvent(JSONObject().put("t", "bot").put("speaking", speaking))
-    }
-
-    override fun onAudioError(message: String) {
-        _ui.update { it.copy(error = message, notice = null) }
+        _ui.update { it.copy(searching = false) }
+        if (host == null || host == s.robotHost) return
+        val updated = _ui.value.settings.copy(robotHost = host)
+        updated.save(getApplication())
+        failures = 0
+        _ui.update { it.copy(settings = updated, notice = "Found the robot at $host.", error = null) }
+        watchOnce()
     }
 
     // ------------------------------------------------------------------ RDK X5 brain
@@ -560,50 +543,38 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app),
         connectJob = viewModelScope.launch {
             if (delayMs > 0) delay(delayMs)
             if (!_ui.value.running) return@launch
-            val s = _ui.value.settings
+            val s = _ui.value.settings // read again: the address may have been found again meanwhile
             x5.connect(s.robotHost, s.brainPort, s.brainToken, greet = greetPending)
         }
     }
 
-    /** Main thread. */
+    /** Main thread. Like IrisArm, keeps trying for as long as the robot is off or restarting. */
     private fun handleX5Closed(reason: String, canRetry: Boolean) {
-        if (!_ui.value.running || !useX5) return
+        if (!_ui.value.running) return
         modelTurnActive = false
         if (readyAt > 0L && SystemClock.elapsedRealtime() - readyAt > 30_000) reconnectAttempts = 0
         readyAt = 0L
-        if (!canRetry || reconnectAttempts >= MAX_X5_RECONNECTS) {
+        if (!canRetry) {
+            // A wrong token or another phone: trying again cannot help.
             stopInternal()
-            _ui.update { it.copy(gemini = "Not connected", error = reason) }
+            userStopped = true
+            _ui.update { it.copy(brain = "Not connected", connected = false, error = reason) }
             return
         }
         reconnectAttempts++
-        _ui.update { it.copy(gemini = "Reconnecting to the RDK X5 ($reconnectAttempts of $MAX_X5_RECONNECTS)…") }
-        connectX5(1_000L * reconnectAttempts)
+        _ui.update { it.copy(brain = "Waiting for the robot… (try $reconnectAttempts)", connected = false) }
+        connectX5((1_000L * reconnectAttempts).coerceAtMost(RECONNECT_MAX_MS))
     }
 
-    private fun testRobotThroughX5(s: AppSettings) {
-        if (useX5 && x5.isOpen) {
-            _ui.update { it.copy(notice = "Asking the RDK X5…", error = null) }
-            x5.sendEvent(JSONObject().put("t", "test_robot"))
-            return
-        }
-        _ui.update { it.copy(notice = "Checking the RDK X5…", error = null) }
-        viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { brainRequest(s, "/test_robot", post = true) }
-            _ui.update {
-                when {
-                    result == null -> it.copy(
-                        notice = null,
-                        error = "No answer from the RDK X5 brain at ${s.robotHost}:${s.brainPort}. " +
-                            "Check that reachy-brain is running and the phone is on the same Wi-Fi.",
-                    )
-                    !result.has("ok") -> it.copy(notice = null, error = result.optString("error", "Unexpected answer"))
-                    result.optBoolean("ok") -> it.copy(notice = "The robot answered. It should nod now.", error = null)
-                    result.optString("error").isNotEmpty() -> it.copy(notice = null, error = result.optString("error"))
-                    else -> it.copy(notice = null, error = "The RDK X5 brain is running, but the robot daemon is not.")
-                }
-            }
-        }
+    private fun stopInternal() {
+        connectJob?.cancel()
+        connectJob = null
+        x5.close()
+        audio?.stop()
+        audio = null
+        modelTurnActive = false
+        userSpeakingNow = false
+        _ui.update { it.copy(running = false, userSpeaking = false, botSpeaking = false) }
     }
 
     /** Blocking: call from a background thread. GET or POST to the X5 brain's small HTTP API. */
@@ -622,8 +593,8 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app),
                 else -> builder.get()
             }
             http.newCall(builder.build()).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                val json = runCatching { JSONObject(body) }.getOrNull() ?: JSONObject()
+                val text = response.body?.string().orEmpty()
+                val json = runCatching { JSONObject(text) }.getOrNull() ?: JSONObject()
                 if (response.code == 401) {
                     json.put("error", "The RDK X5 refused the brain token. Check \"Brain token\" in Settings.")
                 }
@@ -637,10 +608,10 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app),
     private fun brainStatusText(event: JSONObject): String {
         val detail = event.optString("detail")
         return when (event.optString("brain")) {
-            "online" -> "RDK X5, online: ${event.optString("online_model")}"
-            "offline" -> "RDK X5, offline brain"
-            "connecting" -> "RDK X5: ${detail.ifEmpty { "connecting to Gemini…" }}"
-            else -> "RDK X5: ${detail.ifEmpty { "idle" }}"
+            "online" -> detail.ifEmpty { "Online: ${event.optString("online_model")}" }
+            "offline" -> detail.ifEmpty { "Offline brain" }
+            "connecting" -> detail.ifEmpty { "Connecting…" }
+            else -> detail.ifEmpty { "Idle" }
         }
     }
 
@@ -655,14 +626,25 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app),
 
     override fun onBrainOpen() {
         viewModelScope.launch {
-            if (!_ui.value.running || !useX5) return@launch
+            if (!_ui.value.running) return@launch
             greetPending = false // the X5 greets once per conversation
             readyAt = SystemClock.elapsedRealtime()
-            _ui.update { it.copy(gemini = "RDK X5 connected") }
+            _ui.update { it.copy(brain = "RDK X5 connected", connected = true) }
         }
     }
 
-    override fun onBrainAudio(pcm24k: ByteArray) = onLiveAudio(pcm24k)
+    override fun onBrainAudio(pcm24k: ByteArray) {
+        if (!modelTurnActive) {
+            modelTurnActive = true
+            val heardAt = lastUserVoiceAt
+            lastUserVoiceAt = 0L
+            if (heardAt > 0L) {
+                val ms = SystemClock.elapsedRealtime() - heardAt
+                if (ms in 1..15_000) recordReplyTime(ms)
+            }
+        }
+        audio?.play(pcm24k)
+    }
 
     override fun onBrainEvent(event: JSONObject) {
         when (event.optString("t")) {
@@ -672,12 +654,19 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app),
                 } else {
                     "Robot daemon not running on the RDK X5"
                 }
-                _ui.update { withBrainStatus(it.copy(gemini = brainStatusText(event), robot = robotText), event) }
+                _ui.update { withBrainStatus(it.copy(brain = brainStatusText(event), robot = robotText), event) }
             }
             "user_text" -> appendText("You", event.optString("text"))
             "bot_text" -> appendText("Robot", event.optString("text"))
-            "interrupted" -> onLiveInterrupted()
-            "turn_complete" -> onLiveTurnComplete()
+            "interrupted" -> {
+                modelTurnActive = false
+                audio?.interrupt()
+                closeOpenLines()
+            }
+            "turn_complete" -> {
+                modelTurnActive = false
+                closeOpenLines()
+            }
             "tool" -> {
                 val name = event.optString("name")
                 if (name != "idle_do_nothing") addLine("Tool", "$name ${event.optJSONObject("args") ?: JSONObject()}")
@@ -705,6 +694,9 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app),
             "set_mode" -> if (event.optBoolean("ok")) {
                 _ui.update { it.copy(brainMode = event.optString("brain_mode", it.brainMode ?: "")) }
             }
+            "set_voice" -> if (event.optBoolean("ok")) {
+                _ui.update { it.copy(voiceStyle = event.optString("voice_style", it.voiceStyle ?: "")) }
+            }
             "moves" -> {
                 val array = event.optJSONArray("moves")
                 if (array != null && array.length() > 0) {
@@ -726,38 +718,33 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app),
         viewModelScope.launch { handleX5Closed(reason, canRetry) }
     }
 
+    // AudioEngine.Events: called on the audio threads.
+
+    override fun onMicFrame(pcm16k: ByteArray, length: Int) {
+        x5.sendAudio(pcm16k, length)
+    }
+
+    override fun onUserSpeech(speaking: Boolean, lastVoiceAtMs: Long) {
+        userSpeakingNow = speaking
+        if (!speaking && !modelTurnActive) lastUserVoiceAt = lastVoiceAtMs
+        _ui.update { it.copy(userSpeaking = speaking) }
+        x5.sendEvent(JSONObject().put("t", "user").put("speaking", speaking))
+    }
+
+    override fun onBotLevel(db: Float) {
+        // The X5 times the head sway from the voice it sends; nothing to forward.
+    }
+
+    override fun onBotSpeaking(speaking: Boolean) {
+        _ui.update { it.copy(botSpeaking = speaking) }
+        x5.sendEvent(JSONObject().put("t", "bot").put("speaking", speaking))
+    }
+
+    override fun onAudioError(message: String) {
+        _ui.update { it.copy(error = message, notice = null) }
+    }
+
     // ------------------------------------------------------------------ helpers
-
-    private fun applyRobotSettings(s: AppSettings) {
-        robot.configure(s.robotHost, s.robotPort, s.bridgePort)
-    }
-
-    /** Background thread (blocking HTTP). */
-    private fun refreshRobotStatus() {
-        val s = _ui.value.settings
-        if (s.useX5Brain) {
-            if (_ui.value.running && useX5) return // the X5 pushes its status over the live link
-            val status = if (s.robotHost.isBlank()) null else brainRequest(s, "/status")
-            val text = when {
-                s.robotHost.isBlank() -> "No RDK X5 IP set"
-                status == null -> "RDK X5 brain not reachable at ${s.robotHost}:${s.brainPort}"
-                !status.has("brain") -> status.optString("error", "Unexpected answer from the RDK X5")
-                status.optBoolean("robot") -> "Online (through the RDK X5)"
-                else -> "RDK X5 brain is up; the robot daemon is not running"
-            }
-            _ui.update { withBrainStatus(it.copy(robot = text), status) }
-            return
-        }
-        val online = robot.isOnline()
-        robot.reachable = online
-        _ui.update { it.copy(robot = robotStatusText(s, online)) }
-    }
-
-    private fun robotStatusText(s: AppSettings, online: Boolean): String = when {
-        s.robotHost.isBlank() -> "No robot IP set: voice only"
-        online -> "Online at ${s.robotHost}:${s.robotPort}"
-        else -> "Not reachable at ${s.robotHost}:${s.robotPort}"
-    }
 
     private fun recordReplyTime(ms: Long) {
         val average = synchronized(replyTimes) {
@@ -794,13 +781,16 @@ class ConversationViewModel(app: Application) : AndroidViewModel(app),
     }
 
     companion object {
-        private const val MAX_RECONNECTS = 5
-        private const val MAX_X5_RECONNECTS = 10
         private const val MAX_LINES = 120
+        private const val WATCH_SEARCHING_MS = 2_000L
+        private const val WATCH_CONNECTED_MS = 5_000L
+        private const val FAILURES_BEFORE_SEARCH = 3
+        private const val SEARCH_EVERY_MS = 20_000L
+        private const val RECONNECT_MAX_MS = 3_000L
         private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
         private const val OLD_BRAIN =
-            "The RDK X5 brain did not understand this. Update the brain on the X5 to version 0.2."
-        private const val GREETING =
-            "(The user just pressed Start. Greet them warmly in one short sentence and ask how you can help.)"
+            "The RDK X5 brain did not understand this. Update the brain on the X5 to version 0.2 or newer."
+        private const val OLD_BRAIN_VOICES =
+            "Voice styles need brain 0.4 on the RDK X5."
     }
 }
