@@ -1,6 +1,6 @@
 """Read the MPU6050 (or a compatible MPU-6500-family chip) for 10 seconds and show live values.
 
-    brain/venv/bin/python tools/imu_check.py --bus 0
+    daemon/.venv/bin/python tools/imu_check.py
 """
 
 import argparse
@@ -20,7 +20,7 @@ def signed(hi: int, lo: int) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--bus", type=int, default=5, help="I2C bus number (5 = pins 3 and 5)")
+    parser.add_argument("--bus", type=int, default=0, help="I2C bus number (0 = pins 27 and 28)")
     parser.add_argument("--addr", type=lambda s: int(s, 0), default=0x68)
     parser.add_argument("--seconds", type=float, default=10)
     args = parser.parse_args()

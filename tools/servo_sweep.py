@@ -1,6 +1,6 @@
 """Sweep one servo on the PCA9685 slowly, then let it go limp.
 
-    brain/venv/bin/python tools/servo_sweep.py --channel 0
+    daemon/.venv/bin/python tools/servo_sweep.py --channel 0
 """
 
 import argparse

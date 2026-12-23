@@ -1,6 +1,9 @@
-# Secrets: the phone token and the Gemini key live only on the board
+# Secrets: the phone token and the Groq key live only on the board, and so do the backups with them
 brain.env
 **/brain.env
+brain.env.*
+!brain.env.example
+brain/.emergency_stop
 
 # Python environments and caches
 venv/
@@ -20,9 +23,15 @@ brain/models/
 # llama.cpp build tree, if cloned inside the repo by mistake
 llama.cpp/
 
-# Brain backups made by the update installer
+# Backups made by the update installers, and their packages
 brain/backup/
+*.bak-*
 *.tar.gz
+
+# Made on the robot while it runs
+ros2/run/
+ros2/bench/
+nohup.out
 
 # Android build output and local settings
 .gradle/
