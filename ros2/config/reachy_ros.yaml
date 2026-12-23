@@ -1,0 +1,50 @@
+# Settings for the Reachy Mini ROS 2 nodes. Decimal numbers must keep their ".0".
+reachy_bridge:
+  ros__parameters:
+    daemon_url: "http://127.0.0.1:8100"
+    brain_url: "http://127.0.0.1:8765"
+    brain_env: "/home/sunrise/reachy-mini-rdkx5/brain/brain.env"
+    send_rate_hz: 15.0          # head targets to the daemon, per second
+    state_rate_hz: 10.0         # joint states and motor mode, per second
+    target_timeout_s: 0.5       # stop sending when the tracker goes quiet
+
+brain_bridge:
+  ros__parameters:
+    brain_url: "http://127.0.0.1:8765"
+    brain_env: "/home/sunrise/reachy-mini-rdkx5/brain/brain.env"
+    rate_hz: 2.0
+
+imu_node:
+  ros__parameters:
+    bus: 0                      # IMU on pins 27 (SDA) and 28 (SCL)
+    address: 104                # 0x68
+    rate_hz: 100.0
+    zero_seconds: 2.0           # keep the head still at start
+    filter_alpha: 0.98
+    axis_map: "x,y,z"           # sensor axes that point head-forward, head-left, up
+
+person_tracker:
+  ros__parameters:
+    enabled: true
+    detection_topic: "/hobot_dnn_detection"
+    target_class: "person"
+    min_confidence: 0.5
+    hfov_deg: 40.0              # camera field of view (calibrate: see README)
+    vfov_deg: 24.0
+    flip_x: false               # set true if the head turns away from you
+    flip_y: false               # set true if the head nods the wrong way
+    head_fraction: 0.18         # aim this far down from the top of the person box
+    gain: 0.5
+    deadband_deg: 1.5
+    max_speed_dps: 60.0         # safety: head speed while tracking
+    return_speed_dps: 15.0      # back to centre after lost_timeout_s with nobody in view
+    lost_timeout_s: 3.0
+    yaw_limit_deg: 35.0         # safety: tracking range left and right
+    pitch_up_limit_deg: 20.0    # safety: how far up it may look
+    pitch_down_limit_deg: 15.0  # safety: how far down it may look
+    rate_hz: 15.0
+    servo_lag_s: 0.08           # time for the servos to reach a command
+    max_head_rate_dps: 40.0     # skip frames taken while the head turned faster than this
+    imu_window_s: 0.03
+    imu_max_gap_s: 0.02
+    use_imu_pitch: false        # true after checking axis_map (README, IMU calibration)
