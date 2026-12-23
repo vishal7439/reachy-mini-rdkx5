@@ -1,0 +1,16 @@
+RDK Studio terminal (SSH session to the RDK X5), 2 December 2026. Copied from the terminal; '[...]' marks lines left out.
+
+root@ubuntu:~# whoami
+root
+root@ubuntu:~# cat /etc/version
+3.5.0
+root@ubuntu:~# su - sunrise
+To run a command as administrator (user "root"), use "sudo <command>".
+See "man sudo_root" for details.
+
+sunrise@ubuntu:~$ sudo apt-get update
+Get:1 http://packages.ros.org/ros2/ubuntu jammy InRelease [4,682 B]
+Get:2 http://packages.ros.org/ros2/ubuntu jammy/main arm64 Packages [1,834 kB]
+Get:3 http://ports.ubuntu.com jammy InRelease [270 kB]
+[...]
+Fetched 70.2 MB in 1min 35s (742 kB/s)

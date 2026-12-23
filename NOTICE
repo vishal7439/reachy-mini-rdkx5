@@ -1,5 +1,5 @@
 Reachy Mini on RDK X5
-Copyright 2026 Vishal Kumar Bharti (Irisrobonium)
+Copyright 2026 Ansh Pal and Vishal Kumar Bharti (Irisrobonium)
 
 This project replicates the Reachy Mini robot by Pollen Robotics:
 https://github.com/pollen-robotics/reachy_mini
@@ -10,6 +10,12 @@ are copied or adapted into this repository are marked in their file headers.
 The Reachy Mini name and design belong to Pollen Robotics; this is an
 independent, non-commercial replica made for learning and for the
 D-Robotics Robotics Dream Keeper Challenge 2026 Winter.
+
+The printed parts in hardware/ were drawn for this project after Pollen
+Robotics' open robot model of the Reachy Mini. They are licensed under
+Creative Commons Attribution-NonCommercial-ShareAlike 4.0 (CC BY-NC-SA 4.0,
+https://creativecommons.org/licenses/by-nc-sa/4.0/), following the terms of
+Pollen Robotics' hardware design files.
 
 Camera, codec, web view and AI examples come from D-Robotics'
 TogetheROS.Bot (TROS) packages, which keep their own licenses.

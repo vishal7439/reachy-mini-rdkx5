@@ -1,7 +1,9 @@
 # Proposal: Reachy Mini on RDK X5
 
-Version 2.1 · 2 December 2026 · Vishal Bharti
+Version 2.1 · 2 December 2026 · Ansh Pal, with Vishal Bharti
 Robotics Dream Keeper Challenge 2026 Winter, Stage 2 (Build)
+
+> **This is the Stage 2 proposal**, with the [results](#results-against-these-targets) added on 23 December 2026. What changed on the way is listed in the [technical guide](docs/technical-guide.md#1-what-changed-since-the-stage-2-plan).
 
 ## Concept
 
@@ -79,9 +81,29 @@ The robot sees with an IMX219 camera on the X5's MIPI port, with detection on th
 | Endurance | 30 minutes continuous, no reboot, SoC below 85 °C | `hrut_somstatus` log |
 | Resources | CPU ≤ 70 % average, BPU ≤ 60 %, at least 300 MiB memory available and no sustained swapping | `htop`, `free -h` and `hrut_somstatus` |
 
-## Measured so far
+## Results against these targets
 
-These numbers come from the RDK X5 on 2 December 2026 (RDK OS 3.5.0, desktop off).
+State on 23 December 2026. Numbers come from the assembled robot unless noted; the vision numbers are from the [benchmark of 11 December](docs/benchmark.md).
+
+| Target | Goal | Result |
+|---|---|---|
+| Detection rate on the BPU | ≥ 25 FPS | **Met:** 30.5 FPS with head tracking, 30.4 FPS with a conversation at the same time |
+| Camera frame to head command | ≤ 150 ms (P50) | 51 ms (median) from frame to tracker, measured. The two 15 Hz loops behind it add about 70 ms on average, so about 120 ms in total (calculated, not measured). |
+| Tracking | Face within ±10° | The head follows a walking person (checked by eye on 11 December). The error was not logged. |
+| Gestures | ≥ 90 % correct | **Not built.** Person tracking and the conversation came first. |
+| Voice reply, online | ≤ 1.5 s (P50) | Works with Groq. The brain logs the time of every reply; the numbers are not collected yet. |
+| Voice reply, offline | ≤ 5 s (P50) | **Not met** in the tests of 2 December: 6 to 15 s to the first sound. The voice now starts at the first comma; not measured again. |
+| Offline commands | Within 2 s | Clear commands ("look left", "dance") start their move without waiting for the language model. Not timed. |
+| Barge-in | ≤ 300 ms | The robot stops after about a quarter of a second of your speech (by design). Not timed. |
+| Online to offline | ≤ 15 s | **Met by design:** when Groq cannot be reached for 3 s, the local model writes that same reply. |
+| Motion loop | 50 Hz, fewer than 1 % late | Runs at 50 Hz. Late cycles were not logged. |
+| E-stop | At once in hardware, ≤ 100 ms in software | The button cuts the servo supply directly. The software stop left no servo on in 1,500 stress-test stops on a simulated servo board; its delay was not timed. |
+| Endurance | 30 minutes, SoC below 85 °C | 62 °C at most during the benchmark. The 30-minute run is still to do. |
+| Resources | CPU ≤ 70 %, BPU ≤ 60 %, ≥ 300 MiB free, no swapping | **CPU and BPU met:** 36 % and 11 %. **Memory partly:** 344 MiB available, but with 731 MiB in swap. |
+
+## Measured on 2 December
+
+These numbers come from the RDK X5 on 2 December 2026, before assembly (RDK OS 3.5.0, desktop off).
 
 | What | Result |
 |---|---|

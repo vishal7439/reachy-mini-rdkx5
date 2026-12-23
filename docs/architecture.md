@@ -1,6 +1,8 @@
 # Architecture: Reachy Mini on RDK X5
 
-Version 2.2 · 2 December 2026 · Vishal Bharti
+Version 2.2 · 2 December 2026 · Ansh Pal, with Vishal Bharti
+
+> **This is the Stage 2 plan.** The robot as built, with its interfaces, calibration, safety, known issues and recovery, is described in [technical-guide.md](technical-guide.md); its section 1 lists what changed from this plan. Measured performance is in [benchmark.md](benchmark.md).
 
 This document covers the Stage 2 architecture deliverables:
 1. [Data flow](#1-data-flow), from the sensors through AI and decision logic to the actuators.

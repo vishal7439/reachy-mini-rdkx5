@@ -1,0 +1,101 @@
+Terminal output of ros2/benchmark.sh on the robot, 11 December 2026 (RDK Studio terminal). The report made from it is docs/benchmark.md.
+
+root@ubuntu:/home/sunrise/reachy-mini-rdkx5/ros2# ./benchmark.sh
+== Idle: 5 seconds, nothing moves ==
+  Idle: 0.0 detections/s, CPU 6 %
+
+== Part 1: YOLOv8n alone on the BPU, nothing moves ==
+  Model: /opt/hobot/model/x5/basic/yolov8_640x640_nv12.bin
+  1 thread : Average    latency    is: 7.110284 ms
+  1 thread : Frame      rate       is: 140.278425 FPS
+  2 threads: Average    latency    is: 7.485886 ms
+  2 threads: Frame      rate       is: 265.625062 FPS
+
+== Part 2: camera + YOLOv8n + head tracking, 30 s. THE HEAD WILL MOVE. ==
+  1. In the app, press Wake up and wait until the head is still.
+  2. Keep one hand on the 5 V servo plug.
+  3. Stand 1-2 m in front of the camera and move around a little during the test.
+  Press Enter when ready...
+  Starting the pipeline (20 s)...
+  Part 2: 30.5 detections/s, CPU 30 %, BPU inference median 6.0 ms
+
+== Part 3: the same while you talk to the robot, 30 s ==
+  Start a conversation (the app's talk button, or "Hey Reachy") and keep talking for the whole test.
+  Press Enter as soon as the robot starts answering...
+  Part 3: 30.4 detections/s, CPU 36 %, BPU inference median 7.0 ms
+
+== Stopping the pipeline ==
+  Done. Tracking is off; press Centre or Sleep in the app.
+
+# Benchmark: Reachy Mini replica on the RDK X5
+
+Measured 2026-12-11 19:11 on **D-Robotics RDK X5 V1.0**, Ubuntu 22.04.5 LTS, RDK OS 3.5.0, TROS Humble. Every number below was measured on the robot by `ros2/benchmark.sh`; the raw outputs are in the same folder.
+
+## Model and runtime
+
+| Item | Value |
+|---|---|
+| Model | `yolov8n_640x640_nv12`: YOLOv8n, COCO 80 classes; the tracker uses `person` |
+| Model file | `/opt/hobot/model/x5/basic/yolov8_640x640_nv12.bin` (compiled for the BPU) |
+| Runtime | TROS Humble `dnn_node_example` (hobot_dnn on the BPU); standalone test with `hrt_model_exec perf` |
+| Camera stream | IMX219 over MIPI, 480 × 272 NV12, 30 FPS |
+| Model input | 640 × 640 NV12 |
+| Packages | `hobot-dnn 3.0.4-20260409110123`; `tros-humble-dnn-node-example 2.6.1-jammy.20260312.112442`; `tros-humble-mipi-cam 2.5.2-jammy.20260401.111754` |
+
+## Results
+
+| Test | FPS | BPU inference, ms (median / p95) | Frame → result, ms (median / p95) | CPU, all 8 cores | BPU load | Max temp |
+|---|---|---|---|---|---|---|
+| 1. YOLOv8n alone, 1 thread (`hrt_model_exec`) | 140.3 | 7.1 (average) | — | — | — | — |
+| 1. YOLOv8n alone, 2 threads (`hrt_model_exec`) | 265.6 | 7.5 (average) | — | — | — | — |
+| Idle: robot services on, no ROS 2 pipeline | — | — | — | 6.0 % | 0.0 % | 55.2 °C |
+| 2. Camera + YOLOv8n on the BPU + head tracking | 30.5 | 6.0 / 7.0 | 48 / 52 | 30.3 % | 11.0 % | 60.3 °C |
+| 3. Part 2 + the voice brain in a conversation | 30.4 | 7.0 / 7.0 | 48 / 53 | 35.5 % | 11.3 % | 61.9 °C |
+
+In parts 2 and 3 the FPS is capped by the camera's 30 FPS: the BPU finishes each frame long before the next one arrives. CPU is the busy share of all cores. BPU load is `/sys/devices/system/bpu/bpu0/ratio`, sampled once per second.
+
+## Time per stage (ms, median / p95)
+
+| Stage | Part 2 | Part 3 |
+|---|---|---|
+| Camera frame → YOLO node | 34.0 / 39.0 | 35.0 / 39.0 |
+| Preprocess (resize to model input) | 2.0 / 3.0 | 2.0 / 3.0 |
+| BPU inference | 6.0 / 7.0 | 7.0 / 7.0 |
+| Output parse | 0.0 / 0.0 | 0.0 / 0.0 |
+| Postprocess (boxes, NMS) | 3.0 / 4.0 | 3.0 / 4.0 |
+| Whole YOLO pipeline (frame → result) | 48.0 / 52.0 | 48.0 / 53.0 |
+| Frame → detection received by the tracker | 50.5 / 55.1 | 50.8 / 56.1 |
+
+Stage times come from the `perfs` list that `dnn_node_example` attaches to every detection message; the last row uses the camera timestamp in each message header.
+
+## CPU and memory per workload
+
+CPU is shown as % of one core (100 % = one full core), as `top` shows it.
+
+| Process | Idle: CPU / RAM | Part 2: CPU / RAM | Part 3: CPU / RAM |
+|---|---|---|---|
+| YOLOv8n node (dnn_node_example) | not running | 38 % / 32 MB | 39 % / 33 MB |
+| Camera (mipi_cam) | not running | 2 % / 22 MB | 2 % / 24 MB |
+| Video encoder + web view | not running | 10 % / 34 MB | 10 % / 36 MB |
+| Reachy ROS 2 nodes (4 Python nodes) | not running | 104 % / 122 MB | 106 % / 122 MB |
+| ros2 launch | not running | 0 % / 8 MB | 0 % / 8 MB |
+| Voice brain (reachy_brain) | 8 % / 569 MB | 4 % / 467 MB | 35 % / 480 MB |
+| Servo daemon (reachy_mini) | 28 % / 119 MB | 31 % / 104 MB | 38 % / 111 MB |
+| Offline LLM (llama-server) | 0 % / 1857 MB | 0 % / 1782 MB | 0 % / 1778 MB |
+| Whole board, RAM in use | 2948 of 3062 MB | 2938 of 3062 MB | 2928 of 3062 MB |
+
+## Two workloads at once
+
+- **Part 2:** a person was detected in 18 % of frames; the tracker was `tracking` 13 % of the time; the voice brain was in a conversation 0 % of the time (brain states seen: idle).
+- **Part 3:** a person was detected in 43 % of frames; the tracker was `tracking` 8 % of the time; the voice brain was in a conversation 57 % of the time (brain states seen: idle, offline).
+
+## BPU-path proof
+
+- `hrt_model_exec perf` ran `yolov8_640x640_nv12.bin` on the BPU: 7.1 ms average latency, 140.3 FPS with one thread (`perf_1thread.txt`; model details in `model_info.txt`).
+- The running YOLO node has the BPU runtime loaded: `libcnn_intf.so.1.3.6`, `libdnn.so`, `libdnn_node.so`, `libdnn_node_example_component.so`, `libhbrt_bayes_aarch64.so`.
+- It holds these device files open: `/dev/bpu`, `/dev/bpu_core0`, `/dev/ion`.
+- BPU load went from 0.0 % at idle to 11.0 % while the pipeline ran.
+- `hrut_somstatus` snapshot taken during part 2: `hrut_somstatus.txt`.
+
+
+Saved: /home/sunrise/reachy-mini-rdkx5/ros2/bench/20261211-1907/results.md
