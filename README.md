@@ -108,11 +108,11 @@ The full picture, with every topic, port and message, is in the [technical guide
 
 ## Stage 1 evidence
 
-All three runs are on the project's RDK X5, on 2 December 2026.
+All three are from the project's RDK X5. The board was set up on 2 December 2026, and B and C were recorded that day. Screenshot A was taken on 23 December; its terminal log is from 2 December.
 
 | Evidence | What it shows | File |
 |---|---|---|
-| A · Flash and SSH | RDK OS 3.5.0 flashed with RDK Studio (`cat /etc/version`), an SSH session from the PC, and internet access from the board | [Terminal log](docs/evidence/stage1-A-terminal.txt) |
+| A · Flash and SSH | RDK OS 3.5.0 flashed with RDK Studio (`cat /etc/version`), an SSH session from the PC (`who`), and internet access from the board (`ping github.com`, 3 of 3 replies) | [stage1-A-flash-ssh.png](docs/images/stage1-A-flash-ssh.png), [terminal log](docs/evidence/stage1-A-terminal.txt) |
 | B · Sensor: camera | IMX219 camera over **MIPI CSI**, read by the ROS 2 node `mipi_cam` (`[init]->cap imx219-30fps init success`). 1920×1080 at 30.4 FPS into the encoder and web view | [stage1-B-camera-mipi.png](docs/images/stage1-B-camera-mipi.png) |
 | C · AI: YOLOv8 on the BPU | YOLOv8n (640×640, 80 COCO classes) running continuously on the camera stream through TROS `dnn_node_example`. Boxes drawn live in the browser at **30 FPS** with a **63 ms** AI delay, SoC at 46.8 °C. The node's log shows 30 FPS in and out, with the BPU inference itself taking 6–13 ms per frame | [stage1-C-yolov8-bpu.png](docs/images/stage1-C-yolov8-bpu.png), [log](docs/images/stage1-C-yolov8-log.png) |
 
