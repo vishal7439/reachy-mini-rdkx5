@@ -1,7 +1,7 @@
 """Settings for the Reachy X5 brain.
 
 Read from a ``brain.env`` file (``KEY=value`` lines, ``#`` comments) and then from the
-environment, so ``GEMINI_API_KEY=... python -m reachy_brain`` also works.
+environment, so ``GROQ_API_KEY=... python -m reachy_brain`` also works.
 """
 
 from __future__ import annotations
@@ -17,12 +17,14 @@ FALSE_WORDS = {"0", "false", "no", "off"}
 
 @dataclass
 class Config:
-    # --- Online brain (Gemini Live) ---
-    gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.1-flash-live-preview"
-    gemini_voice: str = "Puck"
-    gemini_silence_ms: int = 500
-    gemini_ws_url: str = ""  # only for testing; empty = Google's Live API endpoint
+    # --- Online brain (Groq, since 0.3; Gemini was removed in 0.3.1): Groq writes the replies;
+    #     the robot hears with SenseVoice and speaks with Piper, like the offline brain ---
+    groq_api_key: str = ""
+    groq_model: str = "openai/gpt-oss-20b"
+    groq_url: str = "https://api.groq.com/openai/v1"
+    groq_max_tokens: int = 512   # includes the model's hidden reasoning on gpt-oss models
+    groq_reasoning_effort: str = "low"
+    groq_temperature: float = 0.7
 
     # --- Which brain: auto (online, offline when there is no internet), online, offline ---
     brain_mode: str = "auto"
@@ -32,8 +34,15 @@ class Config:
     listen_port: int = 8765
     phone_token: str = ""  # if set, the app must send the same token
 
+    # --- 0.4: the AI moves the robot, the robot moves like it is alive, and voice styles ---
+    ai_moves: bool = True          # Groq and the local Qwen may use move tags ([look:left], [dance] ...)
+    alive: bool = True             # breathing, listening, thinking and reacting while talking
+    alive_size: float = 1.0        # 0.5: how big those movements are (0.3 small ... 1.5 big)
+    wake_on_talk: bool = True      # 0.5: talking to the robot switches its servos on when they are off
+    voice_style: str = "normal"    # normal, small, cute, gentle or playful
+
     # --- Robot body (Pollen's Reachy Mini daemon on this board) ---
-    daemon_url: str = "http://127.0.0.1:8000"
+    daemon_url: str = "http://127.0.0.1:8100"
     wake_on_connect: bool = True
     sway: bool = True
     sway_latency_ms: int = 150
@@ -45,8 +54,9 @@ class Config:
     asr_language: str = "en"
     tts_model_dir: str = "vits-piper-en_US-lessac-medium"
     tts_speed: float = 1.0
-    offline_threads: int = 2
-    offline_silence_ms: int = 500
+    offline_threads: int = 4      # 0.3.1: 4 (was 2); the local Qwen is idle while Groq answers
+    offline_silence_ms: int = 350  # 0.3.1: 350 (was 500); the pause that ends what you say
+    fast_start: bool = True        # 0.3.1: start speaking at the first comma, not the first full stop
     offline_barge_in: bool = True
     offline_preload: bool = True
     llm_url: str = "http://127.0.0.1:8080"
@@ -63,10 +73,6 @@ class Config:
     wake_beep: bool = True
     wake_antennas: bool = True    # antennas rest while waiting, and go up when woken
     antenna_rest_deg: float = 35.0
-
-    # --- Internet check for switching back to online ---
-    net_check_host: str = "generativelanguage.googleapis.com"
-    net_check_seconds: int = 20
 
     log_level: str = "INFO"
 
@@ -86,7 +92,7 @@ class Config:
         lines = []
         for f in fields(self):
             value = getattr(self, f.name)
-            if f.name in ("gemini_api_key", "phone_token"):
+            if f.name in ("groq_api_key", "phone_token"):
                 value = "(set)" if value else "(empty)"
             lines.append(f"  {f.name.upper()} = {value}")
         return "\n".join(lines)
@@ -154,4 +160,10 @@ def load_config(path: Optional[Path]) -> Config:
     config.brain_mode = config.brain_mode.strip().lower()
     if config.brain_mode not in ("auto", "online", "offline"):
         raise SystemExit("BRAIN_MODE must be auto, online or offline")
+    config.groq_reasoning_effort = config.groq_reasoning_effort.strip().lower()
+    config.voice_style = config.voice_style.strip().lower()
+    from .voices import STYLES  # local import: voices needs numpy, the rest of config does not
+    if config.voice_style not in STYLES:
+        raise SystemExit("VOICE_STYLE must be one of: " + ", ".join(STYLES))
+    config.alive_size = max(0.3, min(1.5, config.alive_size))
     return config

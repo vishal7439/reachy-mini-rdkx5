@@ -4,7 +4,7 @@
 #   journalctl -u reachy-brain -f        (live log)
 
 [Unit]
-Description=Reachy X5 brain (Gemini Live online, local models offline)
+Description=Reachy X5 brain (Groq online, local models offline)
 After=network-online.target reachy-daemon.service llama-server.service
 Wants=network-online.target reachy-daemon.service llama-server.service
 

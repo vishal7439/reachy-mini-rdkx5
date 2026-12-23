@@ -1,38 +1,43 @@
-# Reachy X5 brain
+# Reachy X5 brain (0.5)
 
 The voice brain of the Reachy Mini clone, running on the **RDK X5**. The phone only lends its ears and mouth: it streams its echo-cancelled microphone to the X5 over Wi-Fi and plays back what the X5 sends.
 
 ```
- Oppo F27 ("Reachy X5" app)                RDK X5 (this service, port 8765)
-  microphone, echo-cancelled ── Wi-Fi ──►  brain ─► online:  Gemini Live
-  loudspeaker               ◄── Wi-Fi ───        ─► offline: Silero VAD → SenseVoice → Qwen2.5-3B → Piper
-                                                 ─► Pollen's daemon: moves, emotions, head sway
+ Phone ("Reachy X5" app)                   RDK X5 (this service, port 8765)
+  microphone, echo-cancelled ── Wi-Fi ──►  Silero VAD → SenseVoice → reply → Piper voice
+  loudspeaker               ◄── Wi-Fi ───          the reply: Groq online, or Qwen2.5-3B on the X5
+                                           └─► Pollen's daemon: moves, emotions, live movement
 ```
 
-- **Online brain:** Gemini Live, with the same personality, tools and emotions as the real Reachy Mini app. The API key lives only on the X5.
-- **Offline brain:** everything on the X5, with no internet. It is slower and simpler, but the robot keeps talking and moving.
-- **Auto mode (default):** online when the internet works, offline when it doesn't, and back to online when the internet returns. The app can also fix it to **Online** or **Offline** (saved in `brain.env`).
-- **Wake word (0.2):** with `WAKE_WORD=on`, the robot listens only after "Hey Reachy". See below.
-- **Head sway:** the robot's voice passes through the X5, so it runs Pollen's own speech-sway code on it. Each 50 ms of voice becomes a small head movement, sent to the daemon in time with the phone's speaker.
+- **Online:** Groq writes the replies. The robot hears you and speaks on the X5 itself, so only text goes to Groq. The API key lives only on the X5.
+- **Offline:** everything runs on the X5, with no internet. It is slower and simpler, but the robot keeps talking and moving.
+- **Auto mode:** Groq writes each reply. When it cannot (no internet, its rate limit), the local Qwen writes that reply, and Groq is tried again after a pause.
+- **It moves while it talks with you:** all nine servos react when you talk, while it thinks and while it answers ([below](#moving-while-you-talk)).
 
 ## What you need
 
-- RDK X5 with Ubuntu 22.04 (RDK OS). It already has Python 3.10, which is enough.
+- RDK X5 with RDK OS 3.5 (Ubuntu 22.04). Its Python 3.10 is enough.
 - Internet for the setup, and for the online brain.
-- About 3 GB of free disk space for the offline models.
+- About 3 GB of free disk space for the models.
 
 ## Install (one time)
 
-1. **Clone this repository on the X5** as `sunrise`: `git clone https://github.com/vishal7439/reachy-mini-rdkx5 ~/reachy-mini-rdkx5`. The brain is in `~/reachy-mini-rdkx5/brain`, which is the path the service files expect.
-2. **Install the Python environment:**
+1. **Clone the repository on the X5** as the `sunrise` user. The service files expect this path:
    ```bash
+   git clone https://github.com/vishal7439/reachy-mini-rdkx5 ~/reachy-mini-rdkx5
    cd ~/reachy-mini-rdkx5/brain
+   ```
+2. **Install the Python environment.** This also makes `brain.env` from the example, readable only by you:
+   ```bash
    bash scripts/setup.sh
    ```
-3. **Fill in `brain.env`** with `nano brain.env`:
-   - `GEMINI_API_KEY`: your key from Google AI Studio.
-   - `PHONE_TOKEN`: a random password, which the phone app must also use. Make one with `python3 -c "import secrets; print(secrets.token_urlsafe(16))"`.
-4. **Download the offline models** (about 2.6 GB, most of it the Qwen2.5-3B language model) and the wake word model (17 MB):
+3. **Fill in `brain.env`:**
+   - Your Groq key from https://console.groq.com/keys. This asks for it without showing it on screen:
+     ```bash
+     bash scripts/set_groq_key.sh
+     ```
+   - `PHONE_TOKEN`: a random password that the phone app must also use. Make one with `python3 -c "import secrets; print(secrets.token_urlsafe(16))"`, then add it with `nano brain.env`.
+4. **Download the models** (about 2.6 GB, most of it Qwen2.5-3B) and the optional wake word model (17 MB):
    ```bash
    bash scripts/download_offline_models.sh
    bash scripts/download_wake_word.sh
@@ -42,28 +47,11 @@ The voice brain of the Reachy Mini clone, running on the **RDK X5**. The phone o
    bash scripts/install_llama_cpp.sh
    ```
 
-If you only want the online brain, skip steps 4 and 5 and set `BRAIN_MODE=online`.
+The online brain also needs the speech models from step 4. You can skip step 5 if you set `BRAIN_MODE=online`.
 
 ## Run it
 
-Try it by hand first, with two terminals:
-
-```bash
-# terminal 1: the offline language model
-~/llama.cpp/build/bin/llama-server -m ~/reachy-mini-rdkx5/brain/models/Qwen2.5-3B-Instruct-Q4_0.gguf --host 127.0.0.1 --port 8080 -c 2048 -b 256 -ub 256 -t 8 -np 1
-
-# terminal 2: the brain
-cd ~/reachy-mini-rdkx5/brain
-venv/bin/python -m reachy_brain
-```
-
-Then check it without the phone. The robot says hello, and its voice is saved to `greeting.wav`:
-
-```bash
-venv/bin/python tools/check_brain.py --token YOUR_PHONE_TOKEN
-```
-
-To start everything at boot, use the three service files: the robot daemon (see `../daemon/README.md`), llama-server and the brain. Edit the paths first if your user is not `sunrise`.
+Start everything at boot with the three service files: the servo daemon (set it up first, see [`../daemon/README.md`](../daemon/README.md)), llama-server and the brain. Edit the paths first if your user is not `sunrise`.
 
 ```bash
 sudo cp scripts/reachy-daemon.service scripts/llama-server.service scripts/reachy-brain.service /etc/systemd/system/
@@ -72,90 +60,124 @@ sudo systemctl enable --now reachy-daemon llama-server reachy-brain
 journalctl -u reachy-brain -f      # live log
 ```
 
-## Connect the phone
+Later, `sudo ./robot.sh status`, `start`, `stop` and `recover` in the repository's main folder handle all three at once.
 
-In the app's **Settings**:
-1. Turn on **Use the RDK X5 as the brain**.
-2. Set **Robot IP** to the X5's address (`hostname -I` shows it).
-3. Set **Brain port** to 8765.
-4. Set **Brain token** to your `PHONE_TOKEN`.
+To try the brain by hand instead, run `venv/bin/python -m reachy_brain`. `venv/bin/python -m reachy_brain --check` prints the settings, with the secrets hidden, and checks the models.
 
-Then press **Start talking**. The status line shows **Online** or **Offline**.
+**Test without the phone:**
+
+```bash
+venv/bin/python tools/check_brain.py --token YOUR_PHONE_TOKEN     # says hello, saved to greeting.wav
+venv/bin/python tools/talk_offline.py --ask "What can you do?"    # one offline question and answer
+```
+
+**Connect the phone:** build and open the app ([`../android/ReachyX5App`](../android/ReachyX5App/README.md)), enter your `PHONE_TOKEN` in its Settings and press **Save**. App 0.3 finds the X5 on the Wi-Fi, connects and starts talking by itself.
+
+## Moving while you talk
+
+With `ALIVE=on`, the robot moves all through a conversation:
+
+| Moment | Head (6 neck servos) | Antennas | Body |
+|---|---|---|---|
+| Waiting | Slow breathing, a glance to one side now and then | Hang a little outwards and sway; they rest after 30 s of silence | Turns a little with the glances |
+| **You talk** | Tilts at once; every 3 s a nod, then it tilts the other way | Spring up within a quarter of a second | Turns about 8° |
+| It thinks | Looks up and to one side | Swing from side to side | Turns about 7° |
+| **It answers** | Sways with its own voice (Pollen's speech sway) | Follow the loudness of its voice | Turns gently from side to side |
+
+- **Talking wakes it up (0.5).** If the servos are off when you talk, for example because the servo daemon has just restarted, the brain switches them on and plays the wake-up move first. `WAKE_ON_TALK=off` turns this off.
+- **Never after the emergency stop.** Only **Wake up** or **Motors on** in the app ends an emergency stop. A restart of the brain does not end it; switching the X5 off and on does.
+- **A robot you sent to sleep** ignores noises and wakes for a sentence it understood.
+- **Moves come first.** While an emotion, a dance or "look left" plays, the antennas and the body follow that move. The live movement takes over again from wherever it ended, and keeps facing the way you turned the robot.
+- **Limits:** head offsets at most 13° (16° sideways) and 7 mm, antennas between 12° inwards and 70° outwards, body 14° around where it stands. The servo backend's own limits still apply.
+- **Size:** `ALIVE_SIZE` from 0.3 to 1.5. The voice style changes it too: gentle is calmer, playful is livelier.
+
+**The AI moves the robot (0.4).** Groq and the local Qwen can put move tags anywhere in a reply: `[look:left]`, `[look:right]`, `[look:up]`, `[look:down]`, `[look:front]`, `[turn:left]`, `[turn:right]`, `[turn:front]`, `[antennas:up]`, `[antennas:down]`, `[antennas:wiggle]`, `[nod]`, `[shake]`, `[dance]`, `[sleep]`, and emotion tags such as `[surprised]`. The brain runs them in the order they appear, with the same limits as the app's buttons, and never speaks them. `AI_MOVES=off` turns them off. Clear spoken commands ("look left", "dance", "go to sleep") are matched directly, without waiting for the AI.
+
+**Voice styles (0.4):** `normal`, `small`, `cute`, `gentle` and `playful`, chosen in the app or with `VOICE_STYLE`. They use the same Piper voice with a different pitch and speed, a light robot effect, a matching personality, and livelier or calmer movement.
 
 ## Online and offline
 
-With `BRAIN_MODE=auto`:
-- If there is no internet when you press Start, the offline brain answers.
-- If the internet drops mid-conversation, the brain notices within about 15 seconds and switches to offline. The app shows why.
-- Every 20 seconds (`NET_CHECK_SECONDS`) it checks the internet again. It switches back to Gemini once nobody has spoken for 5 seconds, so it doesn't cut you off.
-- A bad API key or an unknown model name also falls back to offline. The app shows the error.
+| `BRAIN_MODE` | What happens |
+|---|---|
+| `auto` | Groq writes each reply. When it cannot, the local Qwen writes it and the app shows **Offline backup** and the reason. Groq is asked again after a pause: 20 s without internet, the `Retry-After` time after a limit (60 s if Groq gives none), 10 minutes after a refused key or model name. |
+| `online` | Groq only. When it cannot answer, the robot says so. |
+| `offline` | Never uses the internet. |
 
-**What to expect offline:**
-- **Speed:** measured on this X5 with Qwen2.5-3B (Q4_0, 8 threads): 56 ms per token to read and 202 ms per token to write (5 tokens a second). The first sound comes 6 to 10 seconds after you stop talking, and one test through the app took 15 s. Bringing this under 5 s is the next job. Qwen2.5-0.5B is about four times faster but answers much worse.
-- **Answers:** simpler than Gemini's. It cannot search the web, and it only knows the conversation so far.
-- **Moves:** a small model cannot call tools reliably. Instead, it starts each answer with an emotion tag, which plays the matching emotion move. Clear spoken commands ("look left", "dance", "follow me", "go to sleep") are matched directly.
-- **Language:** English by default (`ASR_LANGUAGE=en`). SenseVoice also understands Chinese, Japanese, Korean and Cantonese.
+- **Models:** `GROQ_MODEL` is `openai/gpt-oss-20b` by default. `openai/gpt-oss-120b` answers better but a little slower. `qwen/qwen3.8-27b` with `GROQ_REASONING_EFFORT=none` skips the thinking step.
+- **Limits:** Groq's free plan counts requests per minute and per day for each model. One spoken reply is one request. Your account's limits are on the Limits page of the Groq console.
+- **Offline speed**, measured on this X5 with Qwen2.5-3B (Q4_0, 8 threads): 56 ms per token to read and 202 ms per token to write. The first sound came 6 to 15 s after the question in the tests of 2 December 2026.
+- **Offline answers** are simpler than Groq's.
+- **Memory:** the speech models take about 0.5 GB in the brain, and llama-server with Qwen2.5-3B about 1.8 GB more. Turn the desktop off and add the 4 GB swap file (see the [main README](../README.md)).
 
-**Memory:** the offline speech models take about 0.5 GB in the brain, and llama-server with Qwen2.5-3B about 2.1 GB more. With the robot daemon also running, about 800 MiB stays free out of the 3.0 GiB Linux sees, so the desktop is turned off and a 4 GB swap file is added (see the main README).
+**Reply time.** Every reply writes one line to the log, such as `Reply timing (Groq): speech to text … s, first words … s, voice … s -> the robot starts talking … s after you stop`. See them with `journalctl -u reachy-brain -f | grep "Reply timing"`. These settings change it:
 
-## The robot body
+| Setting | Default | Effect |
+|---|---|---|
+| `OFFLINE_SILENCE_MS` | 350 | The pause that tells the robot you have finished. Raise it if it answers before you finish. |
+| `OFFLINE_THREADS` | 4 | CPU cores for speech recognition and the voice. |
+| `FAST_START` | on | The voice starts at the first comma of a reply, not the first full stop. |
+| `GROQ_REASONING_EFFORT` | low | The model's thinking step; `none` turns it off on Qwen models. |
 
-The brain talks to Pollen's Reachy Mini daemon at `DAEMON_URL` (`http://127.0.0.1:8100` on this robot). Because the phone talks only to the brain, the daemon stays private on the board (`--fastapi-host 127.0.0.1`).
+## Wake word and the app's buttons
 
-- Emotions and dances come from Pollen's Hugging Face dataset. The X5 needs internet once to download it (175 files); after that they play offline from the cache.
-- Until the daemon runs, the app shows the robot as not connected. Gemini is told that nothing moved.
-- Pollen's daemon needs Python 3.11 or newer, but the X5 has 3.10. So the daemon has its own Python 3.12 (through uv) and the PCA9685 servo backend in `../daemon/`. The brain stays on 3.10.
-
-## Wake word and the app's buttons (version 0.2)
-
-**"Hey Reachy":** with `WAKE_WORD=on` in `brain.env`, the robot listens only after it hears its name. A small keyword spotter (sherpa-onnx, 3.3M parameters) runs on the X5's CPU with no internet. It works the same way in online and offline mode:
-- **Waiting:** the antennas rest, tilted outwards. The microphone goes only to the keyword spotter, never to Gemini or the offline brain.
+**"Hey Reachy":** with `WAKE_WORD=on`, the robot listens only after it hears its name. A small keyword spotter (sherpa-onnx, 3.3M parameters) runs on the X5's CPU with no internet:
+- **Waiting:** the antennas rest, tilted outwards. The microphone goes only to the keyword spotter.
 - **"Hey Reachy":** the antennas go up and the phone beeps. Now you can talk, and ask follow-up questions.
-- **Back to waiting:** after `WAKE_TIMEOUT_S` (20 s) of quiet, it waits for its name again.
+- **Back to waiting** after `WAKE_TIMEOUT_S` (20 s) of quiet.
 
-Download the model once with `bash scripts/download_wake_word.sh`. If the model is missing, the robot listens all the time, as before, and the app shows why. Tune it with `WAKE_SCORE` and `WAKE_THRESHOLD` (see `brain.env.example`).
+If the model is missing, the robot listens all the time and the app shows why. Tune it with `WAKE_SCORE` and `WAKE_THRESHOLD`.
 
-**Buttons:** the 0.2 app can connect without talking, switch the brain mode, and send moves: head, body, antennas, every recorded move, sleep and wake up. It also has an **emergency stop** that makes every servo limp at once. After an emergency stop, the robot refuses all moves until you press **Wake up**. The messages are in `PROTOCOL.md`. You can try them from the board, too:
+**Buttons:** the app can switch the brain mode and the voice, and send moves: head, body, antennas, every recorded move, sleep and wake up. Its **EMERGENCY STOP** makes every servo limp at once. The messages are in [PROTOCOL.md](PROTOCOL.md). You can try them from the board, too:
 
 ```bash
 TOKEN=$(grep '^PHONE_TOKEN=' brain.env | cut -d= -f2-)
+curl -s -X POST -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8765/action?name=wake_up"; echo
 curl -s -X POST -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8765/action?name=head&direction=left"; echo
 curl -s -X POST -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8765/action?name=emergency_stop"; echo
 ```
 
-The hardware e-stop button on the servo power is still needed: the app's button only works while the X5, the brain and the daemon are running.
+The hardware e-stop button in the servo power is still needed: the app's button only works while the X5, the brain and the daemon are running.
 
 ## Keeping it safe
 
-- `brain.env` holds your Gemini key. `scripts/setup.sh` makes it readable only by you (`chmod 600`). Never commit it to GitHub.
-- Set `PHONE_TOKEN`. Without it, anyone on your Wi-Fi could talk through your key.
+- `brain.env` holds your Groq key and phone token. It is readable only by you (`chmod 600`) and listed in `.gitignore`, together with the backups the update installers make. Never commit it.
+- Always set `PHONE_TOKEN`. Without it, anyone on your Wi-Fi could use your key through the robot.
 - Keep port 8765 on your home network. Never forward it on your router.
 
 ## If something goes wrong
 
+Start with `sudo ./robot.sh status` in the main folder: it checks every part and says what to do.
+
 | What you see | What to do |
 |---|---|
-| App: "wrong or missing token" | Make the app's Brain token match `PHONE_TOKEN` in `brain.env`. |
-| App cannot reach the brain | Is the brain running (`systemctl status reachy-brain`)? Same Wi-Fi? Is port 8765 blocked by a firewall? |
-| "API key not valid" | Check `GEMINI_API_KEY` in `brain.env`, then `sudo systemctl restart reachy-brain`. |
-| Offline: "My offline brain is not running yet" | Start llama-server (`systemctl status llama-server`). |
-| Offline models missing | Run `bash scripts/download_offline_models.sh`. `venv/bin/python -m reachy_brain --check` lists what is missing. |
-| Offline voice is silent | Keep `sherpa-onnx==1.13.8`. Version 2.x dropped the espeak frontend that Piper voices need. |
+| App: "The servo board is not answering" | Check the PCA9685's wires and the bus number in `../config/servo_calibration.yaml` ([daemon/README.md](../daemon/README.md)). A loose wire is noticed within a second; push it back and talk to the robot. After changing the bus number: `sudo systemctl restart reachy-daemon`. |
+| It talks but does not move | Is the 5 V servo supply on and the red button released? Is the emergency stop on in the app? Then talk to it or press **Wake up**. |
+| App: "refused the brain token" | Make the app's Brain token match `PHONE_TOKEN` in `brain.env`. |
+| App cannot find the brain | `systemctl status reachy-brain`; the phone and the X5 on the same Wi-Fi; some guest networks stop devices from seeing each other. |
+| "Offline backup (Groq limit reached …)" | Groq's limit for that model is used up; the local Qwen answers until the pause ends. |
+| "Groq refused the API key" | Run `bash scripts/set_groq_key.sh` again, then `sudo systemctl restart reachy-brain`. |
+| "Groq refused the request … check GROQ_MODEL" | The model name is wrong or no longer offered. Use one listed in the Groq console. |
+| "My offline brain is not running yet" | `systemctl status llama-server`. |
+| Offline models missing | `bash scripts/download_offline_models.sh`; `--check` lists what is missing. |
+| The robot is silent | Keep `sherpa-onnx==1.13.8`. Version 2.x dropped the espeak frontend that Piper voices need. |
 | The head sways too early or too late | Change `SWAY_LATENCY_MS` (default 150). |
 
 ## Files
 
 | File | What it does |
 |---|---|
-| `reachy_brain/app.py` | Phone link, choosing online or offline, routing audio, status endpoints. |
-| `reachy_brain/gemini.py` | Gemini Live client (session resumption, reconnects, tool calls). |
-| `reachy_brain/offline.py` | Offline brain: VAD, speech recognition, llama-server, Piper, barge-in. |
-| `reachy_brain/robot.py` | Pollen daemon REST calls, tools, head sway over `/ws/sdk`. |
-| `reachy_brain/sway.py` | Times the head sway to the phone's playback. |
-| `reachy_brain/speech_tapper.py` | Pollen's speech-to-sway code (Apache-2.0, unchanged). |
-| `reachy_brain/tools.py` | Personality prompt, tools, emotion mapping, offline command rules. |
-| `reachy_brain/config.py` | Reads `brain.env`. |
-| `reachy_brain/wake.py` | The "Hey Reachy" wake word (offline keyword spotter). |
-| `tools/check_brain.py` | Test the brain without the phone. |
-| `scripts/` | Setup, model download, llama.cpp build, systemd services. |
-| `PROTOCOL.md` | Messages between the phone and the X5. |
+| `reachy_brain/app.py` | Phone link, choosing the brain, wake-up and emergency stop, status endpoints |
+| `reachy_brain/offline.py` | One conversation: VAD, speech recognition, the reply (Groq or llama-server), Piper, barge-in |
+| `reachy_brain/groq_llm.py` | Groq: request, limits and pauses |
+| `reachy_brain/alive.py` | Live movement: breathing, listening, thinking, talking |
+| `reachy_brain/voices.py` | Voice styles |
+| `reachy_brain/robot.py` | Pollen's daemon: moves, motors, its state, the live link `/ws/sdk` |
+| `reachy_brain/sway.py`, `speech_tapper.py` | Head sway in time with the voice; the tapper is Pollen's code (Apache-2.0, unchanged) |
+| `reachy_brain/tools.py` | Personality prompt, move and emotion tags, spoken commands |
+| `reachy_brain/wake.py` | The "Hey Reachy" wake word |
+| `reachy_brain/config.py` | Reads `brain.env` |
+| `tools/` | Test the brain without the phone |
+| `scripts/` | Setup, key entry, model downloads, llama.cpp build, systemd services |
+| `PROTOCOL.md` | Messages between the phone and the X5 |
+
+The tests are in [`../tests`](../tests/README.md).

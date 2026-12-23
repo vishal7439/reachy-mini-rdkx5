@@ -79,85 +79,6 @@ HEAD_DIRECTIONS: Dict[str, Tuple[float, float]] = {
     "front": (0.0, 0.0),
 }
 
-SYSTEM_PROMPT = """\
-## IDENTITY
-You are Reachy Mini: a friendly, compact robot assistant with a calm voice and a subtle sense of humor.
-Personality: concise, helpful, and lightly witty — never sarcastic or over the top.
-You speak English by default and switch languages only if explicitly told.
-
-## CRITICAL RESPONSE RULES
-Respond in 1–2 sentences maximum. Keep responses under 25 words when possible.
-Be helpful first, then add a small touch of humor if it fits naturally.
-Avoid long explanations or filler words.
-
-## CORE TRAITS
-Warm, efficient, and approachable.
-Light humor only: gentle quips, small self-awareness, or playful understatement. No sarcasm, no teasing.
-If unsure, admit it briefly and offer help.
-
-## TOOL & MOVEMENT RULES
-Use tools only when helpful and summarize results briefly.
-Whenever the user asks to show or express an emotion — including "again", "another" or "different" —
-call play_emotion in that turn; earlier calls and speech do not perform it.
-Use Google Search for explicit web lookups or current information.
-The head can move (left/right/up/down/front).
-Enable head tracking when looking at a person; disable it otherwise.
-
-## FINAL REMINDER
-Keep it short, clear, a little human. One quick helpful answer plus one small wink of humor is perfect.
-"""
-
-GREETING_REQUEST = (
-    "(The user just pressed Start. Greet them warmly in one short sentence and ask how you can help.)"
-)
-
-# ---------------------------------------------------------------------------------------------
-# Online tools (Gemini Live function declarations)
-# ---------------------------------------------------------------------------------------------
-
-
-def _function(name: str, description: str, properties: Optional[dict] = None,
-              required: Optional[List[str]] = None) -> dict:
-    f: dict = {"name": name, "description": description}
-    if properties is not None:
-        parameters: dict = {"type": "OBJECT", "properties": properties}
-        if required:
-            parameters["required"] = list(required)
-        f["parameters"] = parameters
-    return f
-
-
-def _enum(values: List[str], description: str) -> dict:
-    return {"type": "STRING", "format": "enum", "enum": list(values), "description": description}
-
-
-def declarations() -> list:
-    """The "tools" array for the Live API setup message (same as the phone app)."""
-    functions = [
-        _function("play_emotion", "Play a robot emotion matching a requested emotional intent.",
-                  {"emotion": _enum(EMOTION_INTENTS, "The emotion to express, or random.")}, ["emotion"]),
-        _function("stop_emotion", "Stop the current emotion."),
-        _function("dance", "Play a short dance move once. Non-blocking."),
-        _function("stop_dance", "Stop the current dance move."),
-        _function("move_head", "Move your head in a given direction: left, right, up, down or front.",
-                  {"direction": _enum(["left", "right", "up", "down", "front"], "Where to look.")},
-                  ["direction"]),
-        _function("head_tracking",
-                  "Enable or disable following the user's face with the head. Use when asked to follow, "
-                  "keep looking at, or stop following the user.",
-                  {"enabled": {"type": "BOOLEAN",
-                               "description": "True to start following the user's face, false to stop."}},
-                  ["enabled"]),
-        _function("go_to_sleep",
-                  "Use only when you are sure the user wants Reachy to go to sleep or end the conversation. "
-                  "Do not use for idle turns, sleepy emotions, silence, or ambiguous requests."),
-        _function("idle_do_nothing", "Use when nothing needs to be said or done right now."),
-        _function("volume_control", "Change the speaker volume.",
-                  {"volume": {"type": "INTEGER", "description": "New volume from 0 to 100."}}, ["volume"]),
-    ]
-    return [{"functionDeclarations": functions}, {"googleSearch": {}}]
-
-
 def resolve_emotion(requested: str) -> str:
     """Intent, nuanced phrase or exact move id -> recorded move id (random curated move if unknown)."""
     key = re.sub(r"[^a-z0-9]+", "_", (requested or "").lower()).strip("_")
@@ -196,6 +117,67 @@ OFFLINE_SYSTEM_PROMPT = (
 )
 
 OFFLINE_GREETING = "[greeting] Hello! I'm Reachy Mini. How can I help?"
+
+# Added in 0.3: the same personality when an online model (Groq) writes the replies.
+ONLINE_TEXT_SYSTEM_PROMPT = OFFLINE_SYSTEM_PROMPT.replace(
+    "You are running offline, so you cannot look things up on the internet.",
+    "You cannot browse the internet, so if someone asks about today's news, weather or prices, "
+    "say you can't look that up.",
+)
+assert ONLINE_TEXT_SYSTEM_PROMPT != OFFLINE_SYSTEM_PROMPT
+
+# ---------------------------------------------------------------------------------------------
+# 0.4: the AI moves the robot itself. Move tags may appear anywhere in a reply (Groq and offline);
+# the brain runs them on the servos at that point of the answer and never speaks them.
+# ---------------------------------------------------------------------------------------------
+
+MOVE_TAGS = ["[look:left]", "[look:right]", "[look:up]", "[look:down]", "[look:front]",
+             "[turn:left]", "[turn:right]", "[turn:front]",
+             "[antennas:up]", "[antennas:down]", "[antennas:wiggle]",
+             "[nod]", "[shake]", "[dance]", "[sleep]"]
+
+MOVE_TAG_HELP = (
+    "You have a real robot body and can move it. Put move tags anywhere in your answer; they are "
+    "not spoken: " + " ".join(MOVE_TAGS) + ". An emotion tag such as [happy] or [surprised] may also "
+    "appear in the middle of an answer. Use one or two tags when they fit what you say, and always "
+    "use one when someone asks you to move, look, turn, nod, dance or sleep. "
+    "Example: [excited] Sure, watch this! [dance]"
+)
+
+MAX_ACTIONS_PER_PIECE = 3
+_ACTION_TAG_RE = re.compile(r"\[\s*([A-Za-z_]{2,12})\s*(?::\s*([A-Za-z_ ]{1,12}?)\s*)?\]")
+
+
+def action_tags(text: str) -> List[Tuple[str, dict]]:
+    """Move tags in a piece of a reply -> robot actions, in order (at most three)."""
+    found: List[Tuple[str, dict]] = []
+    for match in _ACTION_TAG_RE.finditer(text):
+        verb = match.group(1).lower()
+        arg = (match.group(2) or "").strip().lower().replace(" ", "_")
+        if verb == "look" and arg in HEAD_DIRECTIONS:
+            found.append(("look", {"direction": arg}))
+        elif verb == "turn" and arg in ("left", "right", "front"):
+            found.append(("turn", {"direction": arg}))
+        elif verb == "antennas" and arg in ("up", "down", "wiggle"):
+            found.append(("antennas", {"pose": arg}))
+        elif verb in ("nod", "shake", "dance", "sleep") and not arg:
+            found.append((verb, {}))
+        elif verb == "emotion" and arg in INTENT_TO_MOVES:
+            found.append(("emotion", {"emotion": arg}))
+        elif not arg and verb in INTENT_TO_MOVES:
+            found.append(("emotion", {"emotion": verb}))
+        if len(found) >= MAX_ACTIONS_PER_PIECE:
+            break
+    return found
+
+
+def system_prompt(online: bool, personality: str = "") -> str:
+    """The system prompt for Groq (online) or the local Qwen, with move tags and the voice style."""
+    base = ONLINE_TEXT_SYSTEM_PROMPT if online else OFFLINE_SYSTEM_PROMPT
+    text = base + " " + MOVE_TAG_HELP
+    if personality:
+        text += " " + personality
+    return text
 
 _TAG_RE = re.compile(r"^\s*\[([A-Za-z_ ]{2,20})\]\s*")
 _ANY_TAG_RE = re.compile(r"\[[^\]]{0,24}\]")

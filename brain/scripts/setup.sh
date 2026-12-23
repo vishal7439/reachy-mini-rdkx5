@@ -18,7 +18,7 @@ venv/bin/pip install -r requirements.txt -r requirements-offline.txt
 if [ ! -f brain.env ]; then
   cp brain.env.example brain.env
   chmod 600 brain.env
-  echo "== Created brain.env: add your GEMINI_API_KEY and a PHONE_TOKEN to it"
+  echo "== Created brain.env: add your GROQ_API_KEY and a PHONE_TOKEN to it"
 fi
 
 venv/bin/python -m reachy_brain --check

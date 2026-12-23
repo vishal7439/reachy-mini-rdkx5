@@ -44,8 +44,9 @@ async def _serve(cfg: Config, env_path: Optional[Path] = None) -> None:
         await site.start()
         log.info("Reachy X5 brain %s listening on %s:%s (brain mode: %s)",
                  __version__, cfg.listen_host, cfg.listen_port, cfg.brain_mode)
-        if not cfg.gemini_api_key and cfg.brain_mode != "offline":
-            log.warning("GEMINI_API_KEY is empty: the online brain is off until you add it to brain.env")
+        log.info("Online brain: Groq (%s); the local Qwen answers when Groq cannot", cfg.groq_model)
+        if not cfg.groq_api_key.strip() and cfg.brain_mode != "offline":
+            log.warning("GROQ_API_KEY is empty: the online brain is off until you add it to brain.env")
         if not cfg.phone_token:
             log.warning("PHONE_TOKEN is empty: anyone on your Wi-Fi can talk to the brain")
 

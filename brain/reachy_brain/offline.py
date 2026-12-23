@@ -18,9 +18,10 @@ from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
 import aiohttp
 import numpy as np
 
-from . import tools
+from . import tools, voices
 from .audio import PHONE_IN_RATE, PHONE_OUT_RATE, chunks, float_to_pcm16, pcm16_to_float, resample
 from .config import Config
+from .groq_llm import GroqLlm, OnlineLlmFailed
 
 log = logging.getLogger("reachy_brain.offline")
 
@@ -31,6 +32,18 @@ CHUNK_BYTES = PHONE_OUT_RATE * 2 // 10   # 100 ms of 24 kHz PCM16 per message to
 
 
 class LlmUnavailable(Exception):
+    pass
+
+
+class _HttpRefused(Exception):
+    def __init__(self, status: int, detail: str, retry_after: Optional[str]) -> None:
+        super().__init__(f"HTTP {status}: {detail}")
+        self.status = status
+        self.detail = detail
+        self.retry_after = retry_after
+
+
+class _Unreachable(Exception):
     pass
 
 
@@ -128,23 +141,50 @@ class OfflineModels:
         self._asr.decode_stream(stream)
         return str(stream.result.text or "").strip()
 
-    def synthesize(self, text: str) -> Tuple[np.ndarray, int]:
-        audio = self._tts.generate(text, sid=0, speed=self.cfg.tts_speed)
+    def synthesize(self, text: str, speed: Optional[float] = None) -> Tuple[np.ndarray, int]:
+        audio = self._tts.generate(text, sid=0, speed=self.cfg.tts_speed if speed is None else speed)
         return np.asarray(audio.samples, dtype=np.float32), int(audio.sample_rate)
 
 
 _SENTENCE_END = re.compile(r"[.!?…]+[\"')\]]*\s|\n")
 MIN_SENTENCE = 12
 MAX_SENTENCE = 160
+# 0.3.1 fast start: the first piece of a reply may end at a comma, so the voice starts sooner.
+_CLAUSE_END = re.compile(r"[,;:]\s|\s[-–—]\s")
+_LEADING_TAG = re.compile(r"^\s*\[[^\]]{0,24}\]\s*")
+MIN_FIRST_SPOKEN = 10  # characters of speech (after the emotion tag) before a comma may end it
 
 
-def sentence_cut(text: str) -> int:
-    """Index where the first speakable sentence ends, or -1 to wait for more text."""
+def _inside_tag(text: str, index: int) -> bool:
+    """True when `index` is inside an unfinished [tag] (0.4: never cut a move tag in two)."""
+    opened = text.rfind("[", 0, index)
+    return opened >= 0 and text.rfind("]", 0, index) < opened
+
+
+def sentence_cut(text: str, first: bool = False) -> int:
+    """Index where the first speakable sentence ends, or -1 to wait for more text.
+
+    With first=True (the start of a reply) a comma, semicolon, colon or dash also ends the
+    piece, once it holds at least MIN_FIRST_SPOKEN characters of speech.
+    """
+    cuts: List[int] = []
     for match in _SENTENCE_END.finditer(text):
-        if match.end() >= MIN_SENTENCE:
-            return match.end()
+        if match.end() >= MIN_SENTENCE and not _inside_tag(text, match.start()):
+            cuts.append(match.end())
+            break
+    if first:
+        tag = _LEADING_TAG.match(text)
+        spoken_from = tag.end() if tag else 0
+        for match in _CLAUSE_END.finditer(text, spoken_from):
+            if match.start() - spoken_from >= MIN_FIRST_SPOKEN and not _inside_tag(text, match.start()):
+                cuts.append(match.end())
+                break
+    if cuts:
+        return min(cuts)
     if len(text) > MAX_SENTENCE:
         space = text.rfind(" ", 0, MAX_SENTENCE)
+        while space > 0 and _inside_tag(text, space):
+            space = text.rfind(" ", 0, space)
         return space + 1 if space > 0 else MAX_SENTENCE
     return -1
 
@@ -153,8 +193,13 @@ class OfflineConversation:
     """One conversation with the offline brain, fed with the phone's microphone audio."""
 
     def __init__(self, cfg: Config, models: OfflineModels, http: aiohttp.ClientSession, events: Any,
-                 run_tool: Callable[[str, Dict[str, Any]], None], executor: Executor) -> None:
+                 run_tool: Callable[[str, Dict[str, Any]], None], executor: Executor,
+                 online: Optional[GroqLlm] = None, allow_local: bool = True) -> None:
         self.cfg = cfg
+        # Added in 0.3: an online writer (Groq) tried before the local llama-server.
+        # allow_local=False is "online only": no local reply when Groq cannot answer.
+        self.online = online
+        self.allow_local = allow_local
         self.models = models
         self.http = http
         self.events = events
@@ -168,6 +213,7 @@ class OfflineConversation:
         self._speech_windows = 0
         self._latency_s = cfg.sway_latency_ms / 1000.0
         self._closed = False
+        self._source = "local Qwen"  # which brain wrote the current reply (for the timing line)
 
     # ------------------------------------------------------------------ input
 
@@ -181,15 +227,25 @@ class OfflineConversation:
             self._vad.accept_waveform(window)
             if self._vad.is_speech_detected():
                 self._speech_windows += 1
+                if self._speech_windows == 3 and not self._bot_active():
+                    self._event("hearing", True)  # 0.4: the robot shows it is listening
                 if (self.cfg.offline_barge_in and self._bot_active()
                         and self._speech_windows >= BARGE_IN_WINDOWS):
                     self.interrupt()
             else:
+                if self._speech_windows >= 3 and not self._bot_active():
+                    self._event("hearing", False)
                 self._speech_windows = 0
             while not self._vad.empty():
                 segment = np.asarray(self._vad.front.samples, dtype=np.float32)
                 self._vad.pop()
                 self._on_segment(segment)
+
+    def _event(self, name: str, *args: Any) -> None:
+        """Optional events added in 0.4 (live movement); older listeners simply lack them."""
+        handler = getattr(self.events, name, None)
+        if handler is not None:
+            handler(*args)
 
     def busy(self) -> bool:
         """Hearing speech, thinking or talking: the wake word timer must wait."""
@@ -206,7 +262,16 @@ class OfflineConversation:
             # Most likely the robot's own voice coming back. Real interruptions were handled above.
             log.debug("Ignored %.1f s of sound while the robot was talking", segment.size / PHONE_IN_RATE)
             return
-        self._turn = asyncio.create_task(self._reply_to(segment))
+        self._turn = asyncio.create_task(self._reply_to(segment, asyncio.get_running_loop().time()))
+
+    def ask_text(self, text: str) -> bool:
+        """Answer a line typed in the app, like a spoken one (added in 0.3.1)."""
+        text = text.strip()
+        if not text or self._bot_active():
+            return False
+        self._turn = asyncio.create_task(self._answer(text, asyncio.get_running_loop().time(), 0.0,
+                                                      pause_s=0.0))
+        return True
 
     def interrupt(self) -> None:
         if self._turn is not None and not self._turn.done():
@@ -233,13 +298,17 @@ class OfflineConversation:
         tag, text = tools.split_emotion_tag(tagged_text)
         if tag:
             self.run_tool("play_emotion", {"emotion": tag})
+        for name, args in tools.action_tags(text):
+            self.run_tool("ai_" + name, args)
         spoken = tools.strip_tags(text)
         self.events.bot_text(spoken)
         await self._speak(spoken)
         self.events.turn_complete()
 
-    async def _reply_to(self, segment: np.ndarray) -> None:
+    async def _reply_to(self, segment: np.ndarray, heard_at: Optional[float] = None) -> None:
         loop = asyncio.get_running_loop()
+        if heard_at is None:
+            heard_at = loop.time()
         try:
             text = await loop.run_in_executor(self.executor, self.models.transcribe, segment)
         except Exception:
@@ -247,6 +316,13 @@ class OfflineConversation:
             return
         if len(text) < 2 or not re.search(r"\w", text):
             return
+        await self._answer(text, heard_at, loop.time() - heard_at)
+
+    async def _answer(self, text: str, heard_at: float, asr_s: float,
+                      pause_s: Optional[float] = None) -> None:
+        if pause_s is None:
+            pause_s = self.cfg.offline_silence_ms / 1000.0
+        loop = asyncio.get_running_loop()
         log.info("Heard: %s", text)
         self.events.user_text(text)
         for name, args in tools.commands_from_text(text):
@@ -254,24 +330,42 @@ class OfflineConversation:
 
         self._history.append({"role": "user", "content": text})
         spoken_parts: List[str] = []
+        self._source = "local Qwen"
+        self._event("thinking")
+        asked_at = loop.time()
+        first_text_s: Optional[float] = None
+        voice_s: Optional[float] = None
         try:
             first = True
             async for sentence in self._llm_sentences():
                 if first:
                     first = False
+                    first_text_s = loop.time() - asked_at
                     tag, sentence = tools.split_emotion_tag(sentence)
                     if tag:
                         self.run_tool("play_emotion", {"emotion": tag})
+                for name, args in tools.action_tags(sentence):  # 0.4: the AI moves the robot
+                    self.run_tool("ai_" + name, args)
                 spoken = tools.strip_tags(sentence)
                 if not spoken:
                     continue
                 self.events.bot_text(spoken + " ")
                 spoken_parts.append(spoken)
+                synth_from = loop.time()
                 await self._speak(spoken)
+                if voice_s is None:
+                    voice_s = loop.time() - synth_from
+                    self._log_timing(asr_s, first_text_s or 0.0, voice_s, loop.time() - heard_at, pause_s)
         except LlmUnavailable as e:
             log.warning("%s", e)
             self.events.error(str(e))
             line = "My offline brain is not running yet."
+            self.events.bot_text(line)
+            spoken_parts.append(line)
+            await self._speak(line)
+        except OnlineLlmFailed as e:  # online only, and Groq gave no reply
+            log.warning("%s", e.reason)
+            line = "I can't reach my online brain right now."
             self.events.bot_text(line)
             spoken_parts.append(line)
             await self._speak(line)
@@ -281,33 +375,106 @@ class OfflineConversation:
             self._history = self._history[-12:]
         self.events.turn_complete()
 
+    def _log_timing(self, asr_s: float, first_text_s: float, voice_s: float, total_s: float,
+                    pause_s: float) -> None:
+        """One line per reply: where the time went (added in 0.3.1)."""
+        log.info("Reply timing (%s): speech to text %.2f s, first words %.2f s, voice %.2f s -> "
+                 "the robot starts talking %.2f s after you stop (%.2f s of that is the end-of-speech pause)",
+                 self._source, asr_s, first_text_s, voice_s, total_s + pause_s, pause_s)
+
     async def _speak(self, text: str) -> None:
         if not text:
             return
         loop = asyncio.get_running_loop()
-        audio, rate = await loop.run_in_executor(self.executor, self.models.synthesize, text)
-        pcm = float_to_pcm16(resample(audio, rate, PHONE_OUT_RATE))
+        style = voices.get(self.cfg.voice_style)
+        audio, rate = await loop.run_in_executor(self.executor, self.models.synthesize, text,
+                                                 voices.synth_speed(style, self.cfg.tts_speed))
+        if style.name == voices.DEFAULT_STYLE:
+            pcm = float_to_pcm16(resample(audio, rate, PHONE_OUT_RATE))
+        else:
+            styled = await loop.run_in_executor(self.executor, voices.apply, audio, rate, style,
+                                                PHONE_OUT_RATE)
+            pcm = float_to_pcm16(styled)
         start = max(self._speaking_until, loop.time() + self._latency_s)
         self._speaking_until = start + len(pcm) / 2.0 / PHONE_OUT_RATE
         for piece in chunks(pcm, CHUNK_BYTES):
             self.events.bot_audio(piece)
 
     async def _llm_sentences(self) -> AsyncIterator[str]:
+        online = self.online
+        if online is not None:
+            failure: Optional[OnlineLlmFailed] = None
+            if online.ready():
+                messages = [{"role": "system", "content": self._prompt(online=True)}] + self._history
+                first = True
+                try:
+                    async for sentence in self._stream_sentences(online.url(), online.body(messages),
+                                                                 online.headers()):
+                        if first:
+                            first = False
+                            online.succeeded()
+                            self._source = "Groq"
+                            self._llm_used(True)
+                        yield sentence
+                    if first:  # an empty answer still counts as an answer
+                        online.succeeded()
+                        self._source = "Groq"
+                        self._llm_used(True)
+                    return
+                except _HttpRefused as e:
+                    failure = online.refused(e.status, e.detail, e.retry_after)
+                except _Unreachable as e:
+                    failure = online.unreachable(str(e))
+                online.failed(failure)
+                log.warning("%s", failure.reason)
+                notify = getattr(self.events, "online_failed", None)
+                if notify is not None:
+                    notify(failure.reason)
+            if not self.allow_local:
+                raise failure or OnlineLlmFailed(
+                    online.last_error or "Groq is paused", online.wait_s())
+            self._llm_used(False)
+
         body = {
-            "messages": [{"role": "system", "content": tools.OFFLINE_SYSTEM_PROMPT}] + self._history,
+            "messages": [{"role": "system", "content": self._prompt(online=False)}] + self._history,
             "stream": True,
             "max_tokens": self.cfg.llm_max_tokens,
             "temperature": self.cfg.llm_temperature,
             "cache_prompt": True,
         }
         url = self.cfg.llm_url.rstrip("/") + "/v1/chat/completions"
+        try:
+            async for sentence in self._stream_sentences(url, body, None):
+                yield sentence
+        except _HttpRefused as e:
+            raise LlmUnavailable(f"llama-server answered HTTP {e.status}: {e.detail}") from None
+        except _Unreachable as e:
+            raise LlmUnavailable(f"Cannot reach llama-server at {self.cfg.llm_url}: {e}") from None
+
+    def _prompt(self, online: bool) -> str:
+        if not self.cfg.ai_moves:
+            return tools.ONLINE_TEXT_SYSTEM_PROMPT if online else tools.OFFLINE_SYSTEM_PROMPT
+        return tools.system_prompt(online, voices.get(self.cfg.voice_style).personality)
+
+    def _llm_used(self, online: bool) -> None:
+        used = getattr(self.events, "llm_used", None)
+        if used is not None:
+            used(online)
+
+    async def _stream_sentences(self, url: str, body: Dict[str, Any],
+                                headers: Optional[Dict[str, str]]) -> AsyncIterator[str]:
+        """POST an OpenAI-style streaming chat request and yield the answer sentence by sentence.
+
+        Raises _HttpRefused for an HTTP error and _Unreachable when nothing arrived at all.
+        """
         timeout = aiohttp.ClientTimeout(total=None, sock_connect=3, sock_read=30)
         buffer = ""
+        yielded = False
         try:
-            async with self.http.post(url, json=body, timeout=timeout) as resp:
+            async with self.http.post(url, json=body, headers=headers, timeout=timeout) as resp:
                 if resp.status != 200:
                     detail = (await resp.text())[:200]
-                    raise LlmUnavailable(f"llama-server answered HTTP {resp.status}: {detail}")
+                    raise _HttpRefused(resp.status, detail, resp.headers.get("Retry-After"))
                 async for raw in resp.content:
                     line = raw.decode("utf-8", "replace").strip()
                     if not line.startswith("data:"):
@@ -325,15 +492,16 @@ class OfflineConversation:
                         continue
                     buffer += delta
                     while True:
-                        cut = sentence_cut(buffer)
+                        cut = sentence_cut(buffer, first=self.cfg.fast_start and not yielded)
                         if cut < 0:
                             break
                         sentence, buffer = buffer[:cut].strip(), buffer[cut:]
                         if sentence:
+                            yielded = True
                             yield sentence
         except (aiohttp.ClientConnectionError, asyncio.TimeoutError) as e:
-            if not buffer:
-                raise LlmUnavailable(f"Cannot reach llama-server at {self.cfg.llm_url}: {e}") from None
-            log.warning("llama-server stream ended early: %s", e)
+            if not buffer and not yielded:
+                raise _Unreachable(str(e) or e.__class__.__name__) from None
+            log.warning("The reply stream ended early: %s", e)
         if buffer.strip():
             yield buffer.strip()
