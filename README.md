@@ -7,7 +7,7 @@ A replica of [Pollen Robotics' Reachy Mini](https://github.com/pollen-robotics/r
 - **It moves like it is alive.** All nine servos react while you talk, while it thinks and while it answers.
 - **It stops when you want.** A hardware button in the servo supply and an emergency stop in the phone app.
 
-This is **Ansh Pal**'s entry for the **D-Robotics Robotics Dream Keeper Challenge 2026 Winter**, built with help from his senior **Vishal Bharti** (DUG Sagar lead).
+This is **Ansh Pal**'s entry for the **D-Robotics Robotics Dream Keeper Challenge 2026 Winter**. He leads the team: Arya, Anjali, Utkarsh, Ujjwal, Shourya and Jaiditya. Their senior **Vishal Bharti** (DUG Sagar lead) helped with the build.
 
 ## The three stages
 
@@ -22,9 +22,9 @@ This is **Ansh Pal**'s entry for the **D-Robotics Robotics Dream Keeper Challeng
 | **3 · Launch** | Clone, build, launch, stop, recover | [Quick start](#quick-start) |
 | | Architecture as built, interfaces, calibration, safety, known issues, recovery | [docs/technical-guide.md](docs/technical-guide.md) |
 | | Benchmark and BPU-path proof | [docs/benchmark.md](docs/benchmark.md) |
-| | Demo video | To be added |
+| | Demo video | [We Built a Reachy Mini Robot with RDK X5](https://youtu.be/t9axYd2k184), 6:13, 1080p |
 
-**State on 23 December 2026:** the robot is assembled and works from end to end. The demo video, the final post and the showcase pull request are next.
+**State on 25 December 2026:** the robot is assembled and works from end to end, and the [demo video](https://youtu.be/t9axYd2k184) is online.
 
 ## Quick start
 
