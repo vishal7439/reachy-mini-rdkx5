@@ -4,7 +4,7 @@ Version 3.1 · 25 December 2026 · Ansh Pal, with Vishal Bharti
 
 The plan from the first boot to the final demo for the **Robotics Dream Keeper Challenge 2026 Winter**, with what happened. Submissions first closed on 15 December 2026; the organizers moved the closing date of Stage 3 to **31 December 2026**.
 
-**Where it stands:** the robot is assembled and works from end to end, and the [demo video](https://youtu.be/t9axYd2k184) is online. The last step is the Stage 3 [showcase pull request](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter/pulls?q=is%3Apr+author%3Avishal7439) to D-Robotics.
+**Where it stands:** the robot is assembled and works from end to end, and the [demo video](https://youtu.be/t9axYd2k184) is online. Stage 3 is submitted: the showcase page is in pull request [#51](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter/pull/51), and the final post is in [Ansh's Discord thread](https://discord.com/channels/1300358874280230994/1570148104974377011).
 
 ## Build phases
 
@@ -17,7 +17,7 @@ The plan from the first boot to the final demo for the **Robotics Dream Keeper C
 | 4 · Print and assemble | Prints on the Bambu Lab A1 mini; neck, body and head assembly | The neck moves through its full range without binding | Done, 10 Dec, after redesigning the neck plate, the head chassis and the turntable |
 | 5 · Bring it to life | Voice, emotions, dances and head sway together | A full conversation with moves | Done, 11 Dec. Since 23 Dec all nine servos move while you talk and while it answers |
 | 6 · Senses | Person tracking on the BPU, camera and IMU timing | The head follows a person | Done, 11 Dec. Hand gestures were not built |
-| 7 · Polish and share | Start at boot, benchmarks, documents, video | Published on YouTube, Discord and the showcase PR | Benchmarks, documents and video done; the final post and the PR follow by 31 December |
+| 7 · Polish and share | Start at boot, benchmarks, documents, video | Published on YouTube, Discord and the showcase PR | Done, 25 Dec |
 
 ## Schedule
 
@@ -30,7 +30,7 @@ gantt
     Stage 1 evidence                  :done, s1, 2026-12-02, 1d
     Repository and Stage 2 documents  :done, s12, 2026-12-03, 1d
     Stage 3 documents and repository  :done, s3a, 2026-12-11, 13d
-    Video, post and showcase PR       :active, s3b, 2026-12-24, 6d
+    Video, post and showcase PR       :done, s3b, 2026-12-24, 2d
     Stage 3 closes                    :milestone, dl, 2026-12-31, 0d
     section Build
     RDK X5, brain, daemon, servos     :done, p1, 2026-12-02, 1d
@@ -54,7 +54,7 @@ gantt
 | 17–18 Dec | Groq replaces Gemini Live as the online brain; faster replies; the AI moves the servos; five voice styles; app 0.3 connects by itself | Done |
 | 23 Dec | Servo fault found and fixed (the PCA9685 and the IMU were on each other's I2C buses); brain 0.5, safer servo backend, ROS 2 layer 0.2, `robot.sh`; all Stage 3 documents, tests and print files in this repository | Done |
 | 25 Dec | [Demo video](https://youtu.be/t9axYd2k184) on YouTube, 6:13 | Done |
-| By 31 Dec | Final community post; Stage 3 showcase pull request | In progress |
+| 25 Dec | Final community post in [Ansh's Discord thread](https://discord.com/channels/1300358874280230994/1570148104974377011); Stage 3 showcase pull request [#51](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter/pull/51) | Done |
 | 31 Dec | Stage 3 closes | — |
 
 ## Checkpoints
